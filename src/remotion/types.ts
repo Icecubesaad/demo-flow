@@ -3,6 +3,8 @@ export interface ClickEvent {
   y: number;
   timestamp: number;
   label?: string;
+  type?: "click" | "type"; // distinguishes click from type events
+  typingDuration?: number; // ms the typing takes (for zoom to stay during typing)
 }
 
 export interface EventLog {
@@ -27,7 +29,8 @@ export type StepAction = "navigate" | "click" | "scroll" | "type" | "wait" | "sc
 
 export interface StepInstruction {
   action: StepAction;
-  selector?: string;
+  selector?: string; // kept for backward compat, but AI resolution preferred
+  description?: string; // semantic description like "Get Started button" — resolved by AI at runtime
   url?: string;
   value?: string;
   pixels?: number;

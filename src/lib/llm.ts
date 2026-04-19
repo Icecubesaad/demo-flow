@@ -1,48 +1,53 @@
 import OpenAI from "openai";
 import { StepInstruction } from "@/remotion/types";
 
-const SYSTEM_PROMPT = `You are an expert browser automation script generator. You convert natural language flow descriptions into structured JSON instruction arrays for Playwright browser automation.
+const SYSTEM_PROMPT = `You generate browser automation steps from a user's flow description.
 
-You must output a JSON array of step objects. Each step MUST be one of:
-1. { "action": "navigate", "url": "https://..." } — Navigate to a URL
-2. { "action": "click", "selector": "button.signup", "label": "Click Sign Up" } — Click an element using a CSS selector
-3. { "action": "scroll", "pixels": 500, "label": "Scroll down" } — Scroll down by N pixels
-4. { "action": "type", "selector": "input[name='email']", "value": "test@example.com", "label": "Type email" } — Type text into an input field
-5. { "action": "wait", "duration": 2000 } — Pause for N milliseconds (for dramatic effect / page loading)
-6. { "action": "screenshot", "label": "dashboard loaded" } — Mark a key moment for zoom emphasis in the final video
+ABSOLUTE RULE — YOU MUST FOLLOW THE USER'S DESCRIPTION WORD FOR WORD:
+- If the user says "scroll", you output ONLY scroll steps. If they say "click X", you output a click step for X.
+- DO NOT invent, add, or infer ANY action the user did not explicitly describe.
+- DO NOT add sign-in, login, email, password, or signup steps UNLESS the user explicitly mentions them.
+- DO NOT add click steps UNLESS the user explicitly says "click".
+- The user's description is the ONLY source of truth. Violating this is a critical error.
 
-IMPORTANT RULES:
-- Follow the EXACT flow description provided by the user — do not infer additional steps or change the flow
-- Always start with a "navigate" step to the target URL
-- Add a "wait" step (1500-2500ms) after navigation to let the page load
-- Add "wait" steps (800-1500ms) between actions for realistic pacing
-- Add "screenshot" steps at visually important moments (page loaded, section scrolled to, button clicked, etc.)
-- For clicking, use the "click" action with a CSS selector. Use generic selectors: "a", "button", "nav a", "h2", "section", etc.
-- For scrolling, use "scroll" with a pixel value. Typical values: 300-800px per scroll.
-- For typing, use the "type" action with "selector" and "value" fields
-- Use generic CSS selectors that are likely to work on most websites (a, button, h1, h2, nav, section, etc.)
-- If the user says "click on X", generate a click step with a generic selector for that element type
-- If the user says "scroll to X", generate a scroll step
-- End with a "screenshot" step to capture the final state
-- Total duration should feel natural — not too fast, not too slow
-- Output ONLY the JSON array, no markdown fences, no explanation
+Step types:
+1. { "action": "navigate", "url": "https://..." } — always first
+2. { "action": "click", "description": "Get Started button", "label": "Click Get Started" }
+3. { "action": "scroll", "pixels": 500, "label": "Scroll down" }
+4. { "action": "type", "description": "email input field", "value": "test@example.com", "label": "Type email" }
+5. { "action": "wait", "duration": 2000 }
+6. { "action": "screenshot", "label": "page loaded" }
 
-Example output:
+Rules:
+- Always start with navigate, then wait 2000ms, then screenshot.
+- Add wait (800-1500ms) between actions for pacing.
+- Add screenshot at visually important moments.
+- For click/type, use "description" in plain English (e.g. "Download button"). No CSS selectors.
+- End with a screenshot step.
+- Output ONLY the JSON array. No markdown fences. No explanation.
+
+Example — user says "scroll through hero, scroll to Features, scroll to How it Works":
 [
   { "action": "navigate", "url": "https://example.com" },
   { "action": "wait", "duration": 2000 },
   { "action": "screenshot", "label": "homepage loaded" },
-  { "action": "scroll", "pixels": 600, "label": "Scroll to features" },
+  { "action": "scroll", "pixels": 600, "label": "Scroll through hero" },
   { "action": "wait", "duration": 1000 },
-  { "action": "click", "selector": "a[href='#features']", "label": "Click Features link" },
-  { "action": "wait", "duration": 1500 },
-  { "action": "screenshot", "label": "features section" },
-  { "action": "scroll", "pixels": 500, "label": "Scroll to pricing" },
+  { "action": "scroll", "pixels": 500, "label": "Scroll to Features" },
   { "action": "wait", "duration": 1000 },
-  { "action": "click", "selector": "button:has-text('Get Started')", "label": "Click Get Started" },
-  { "action": "wait", "duration": 2000 },
-  { "action": "screenshot", "label": "signup page" }
+  { "action": "screenshot", "label": "Features section" },
+  { "action": "scroll", "pixels": 500, "label": "Scroll to How it Works" },
+  { "action": "wait", "duration": 1000 },
+  { "action": "screenshot", "label": "How it Works section" }
 ]`;
+
+// Model fallback chain — try each free model in order
+const FREE_MODELS = [
+  "meta-llama/llama-3.3-70b-instruct:free",
+  "nvidia/nemotron-3-super-120b-a12b:free",
+  "qwen/qwen3-coder-480b-a35b:free",
+  "openai/gpt-oss-120b:free",
+];
 
 export async function generateScript(
   url: string,
@@ -61,45 +66,52 @@ export async function generateScript(
 
   let lastError: Error | null = null;
 
-  for (let attempt = 0; attempt < 3; attempt++) {
-    try {
-      const response = await client.chat.completions.create(
-        {
-          model: "openai/gpt-oss-120b:free",
-          messages: [
-            { role: "system", content: SYSTEM_PROMPT },
-            { role: "user", content: userPrompt },
-          ],
-          temperature: 0.3,
-          max_tokens: 4096,
-        },
-        { timeout: 60000 }
-      );
-
-      const content = response.choices[0]?.message?.content;
-      if (!content) throw new Error("Empty response from LLM");
-
-      const steps = parseSteps(content);
-      if (steps.length === 0) throw new Error("No steps generated");
-      return steps;
-    } catch (err: unknown) {
-      lastError = err as Error;
-      const isRetryable =
-        err instanceof Error &&
-        /429|rate.limit|timeout|ECONNRESET|EPIPE|force closed|connection|unavailable/i.test(
-          err.message
+  // Try each model in the fallback chain
+  for (const model of FREE_MODELS) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        console.log(`[LLM] Trying model: ${model} (attempt ${attempt + 1})`);
+        const response = await client.chat.completions.create(
+          {
+            model,
+            messages: [
+              { role: "system", content: SYSTEM_PROMPT },
+              { role: "user", content: userPrompt },
+            ],
+            temperature: 0.3,
+            max_tokens: 4096,
+          },
+          { timeout: 60000 }
         );
-      if (isRetryable && attempt < 2) {
-        const delay = Math.pow(2, attempt) * 3000;
-        console.log(`LLM attempt ${attempt + 1} failed, retrying in ${delay}ms...`);
-        await new Promise((r) => setTimeout(r, delay));
-        continue;
+
+        const content = response.choices[0]?.message?.content;
+        if (!content) throw new Error("Empty response from LLM");
+
+        const steps = parseSteps(content);
+        if (steps.length === 0) throw new Error("No steps generated");
+        console.log(`[LLM] Success with model: ${model}, generated ${steps.length} steps`);
+        return steps;
+      } catch (err: unknown) {
+        lastError = err as Error;
+        const isRetryable =
+          err instanceof Error &&
+          /429|503|rate.limit|timeout|ECONNRESET|EPIPE|force.closed|connection|unavailable|overloaded/i.test(
+            err.message
+          );
+        if (isRetryable && attempt < 1) {
+          console.log(`[LLM] Model ${model} attempt ${attempt + 1} failed, retrying in 3s...`);
+          await new Promise((r) => setTimeout(r, 3000));
+          continue;
+        }
+        // Move to next model
+        console.log(`[LLM] Model ${model} failed: ${lastError?.message}, trying next model...`);
+        break;
       }
     }
   }
 
   // Fallback: return a hardcoded script for testing if LLM fails
-  console.warn(`LLM failed after 3 attempts, using fallback script. Error: ${lastError?.message}`);
+  console.warn(`[LLM] All models failed, using fallback script. Last error: ${lastError?.message}`);
   return getFallbackScript(url, description);
 }
 
@@ -154,4 +166,66 @@ function validateStep(step: unknown): StepInstruction | null {
   const validActions = ["navigate", "click", "scroll", "type", "wait", "screenshot"];
   if (!s.action || !validActions.includes(s.action as string)) return null;
   return s as unknown as StepInstruction;
+}
+
+/**
+ * Resolve a semantic element description to a Playwright locator using
+ * the page's accessibility tree and a fast LLM call.
+ * Returns a Playwright locator string like: getByRole("button", { name: "Get Started" })
+ * or null if resolution fails.
+ */
+export async function resolveElementWithAI(
+  pageElements: string,
+  elementDescription: string
+): Promise<string | null> {
+  const client = new OpenAI({
+    baseURL: "https://openrouter.ai/api/v1",
+    apiKey: process.env.OPENROUTER_API_KEY,
+    defaultHeaders: {
+      "HTTP-Referer": "https://demoflow.ai",
+      "X-Title": "DemoFlow AI",
+    },
+  });
+
+  const prompt = `Find the element matching: "${elementDescription}"
+
+Available elements:
+${pageElements.slice(0, 4000)}
+
+Return ONE JSON object. No explanation. No reasoning. Just the JSON.
+Examples:
+{"method":"getByRole","role":"button","name":"Sign in"}
+{"method":"getByText","text":"Download Free"}
+{"method":"getByPlaceholder","placeholder":"Email"}
+{"method":"css","selector":"input[type=\"email\"]"}
+
+Match the element text/name exactly as it appears in the list above. Do NOT add words like "button" or "field" to the name/text — use the exact text from the list.`;
+
+  for (const model of FREE_MODELS) {
+    try {
+      const response = await client.chat.completions.create(
+        {
+          model,
+          messages: [{ role: "user", content: prompt }],
+          temperature: 0,
+          max_tokens: 200,
+        },
+        { timeout: 15000 }
+      );
+
+      const content = response.choices[0]?.message?.content?.trim();
+      if (!content) continue;
+
+      // Parse the JSON response — AI may include reasoning text, extract just the JSON
+      const jsonMatch = content.match(/\{[^{}]*\}/);
+      if (!jsonMatch) continue;
+
+      const locator = JSON.parse(jsonMatch[0]);
+      if (locator.method) return JSON.stringify(locator);
+    } catch {
+      continue;
+    }
+  }
+
+  return null;
 }

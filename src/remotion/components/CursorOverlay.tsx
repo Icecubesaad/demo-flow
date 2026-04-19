@@ -11,8 +11,8 @@ interface CursorOverlayProps {
   recordingHeight: number;
 }
 
-const CURSOR_MOVE_START_MS = 500; // Start moving 500ms before click
-const CLICK_BOUNCE_DURATION_MS = 100;
+const CURSOR_MOVE_DURATION_MS = 800; // Cursor takes 800ms to reach target
+const CLICK_BOUNCE_DURATION_MS = 150;
 
 // macOS arrow cursor SVG path
 const CURSOR_SVG = `data:image/svg+xml,${encodeURIComponent(`
@@ -33,38 +33,38 @@ export const CursorOverlay: React.FC<CursorOverlayProps> = ({
   const fps = 30;
   const currentMs = (frame / fps) * 1000;
 
-  // Filter to click events for cursor movement
+  // Filter to events with positions (clicks and types)
   const clickEvents = events.filter(
     (e) =>
       e.x > 0 &&
       e.y > 0 &&
-      !e.label?.startsWith("navigate")
+      !e.label?.startsWith("navigate") &&
+      !e.label?.startsWith("screenshot") &&
+      !e.label?.startsWith("scroll")
   );
 
   if (clickEvents.length === 0) {
     return null;
   }
 
-  // Scale factors from recording viewport to content area
-  const scaleX = viewportWidth / recordingWidth;
-  const scaleY = viewportHeight / recordingHeight;
+  // Map recording coords to content coords
+  const mapX = (x: number) => (x / recordingWidth) * viewportWidth;
+  const mapY = (y: number) => (y / recordingHeight) * viewportHeight;
 
-  // Helper: map recording coords to content coords
-  const mapX = (x: number) => x * scaleX;
-  const mapY = (y: number) => y * scaleY;
-
-  // Calculate cursor position and click state
+  // Calculate cursor position
   let cursorX = mapX(clickEvents[0].x);
   let cursorY = mapY(clickEvents[0].y);
   let clickScale = 1.0;
+  let cursorVisible = false;
 
-  // Default: position cursor at the last known click before current time
+  // Find the last click that has already happened
   let lastClickIndex = -1;
   for (let i = clickEvents.length - 1; i >= 0; i--) {
     if (clickEvents[i].timestamp <= currentMs) {
       lastClickIndex = i;
       cursorX = mapX(clickEvents[i].x);
       cursorY = mapY(clickEvents[i].y);
+      cursorVisible = true;
       break;
     }
   }
@@ -73,9 +73,10 @@ export const CursorOverlay: React.FC<CursorOverlayProps> = ({
   const nextClickIndex = lastClickIndex + 1;
   if (nextClickIndex < clickEvents.length) {
     const nextClick = clickEvents[nextClickIndex];
-    const moveStartTime = nextClick.timestamp - CURSOR_MOVE_START_MS;
+    const moveStartTime = nextClick.timestamp - CURSOR_MOVE_DURATION_MS;
 
     if (currentMs >= moveStartTime && currentMs < nextClick.timestamp) {
+      cursorVisible = true;
       const fromX = lastClickIndex >= 0 ? mapX(clickEvents[lastClickIndex].x) : viewportWidth / 2;
       const fromY = lastClickIndex >= 0 ? mapY(clickEvents[lastClickIndex].y) : viewportHeight / 2;
       const toX = mapX(nextClick.x);
@@ -92,15 +93,19 @@ export const CursorOverlay: React.FC<CursorOverlayProps> = ({
         }
       );
 
-      // Add a slight curve to the path (cubic Bézier approximation)
-      const midX = (fromX + toX) / 2 + (toY - fromY) * 0.15;
-      const midY = (fromY + toY) / 2 - (toX - fromX) * 0.15;
+      // Quadratic Bézier curve for natural cursor arc
+      const midX = (fromX + toX) / 2 + (toY - fromY) * 0.12;
+      const midY = (fromY + toY) / 2 - (toX - fromX) * 0.12;
 
-      // Quadratic Bézier: P = (1-t)²P0 + 2(1-t)tP1 + t²P2
       const t = progress;
       const oneMinusT = 1 - t;
       cursorX = oneMinusT * oneMinusT * fromX + 2 * oneMinusT * t * midX + t * t * toX;
       cursorY = oneMinusT * oneMinusT * fromY + 2 * oneMinusT * t * midY + t * t * toY;
+    } else if (currentMs < moveStartTime) {
+      // Cursor hasn't started moving yet — show at last position
+      if (lastClickIndex >= 0) {
+        cursorVisible = true;
+      }
     }
   }
 
@@ -110,21 +115,24 @@ export const CursorOverlay: React.FC<CursorOverlayProps> = ({
     const timeSinceClick = currentMs - clickTime;
 
     if (timeSinceClick >= 0 && timeSinceClick < CLICK_BOUNCE_DURATION_MS) {
-      // Scale: 1.0 → 0.85 → 1.0
       const bounceProgress = timeSinceClick / CLICK_BOUNCE_DURATION_MS;
-      if (bounceProgress < 0.5) {
-        clickScale = interpolate(bounceProgress, [0, 0.5], [1.0, 0.85], {
+      if (bounceProgress < 0.4) {
+        clickScale = interpolate(bounceProgress, [0, 0.4], [1.0, 0.82], {
           extrapolateLeft: "clamp",
           extrapolateRight: "clamp",
         });
       } else {
-        clickScale = interpolate(bounceProgress, [0.5, 1.0], [0.85, 1.0], {
+        clickScale = interpolate(bounceProgress, [0.4, 1.0], [0.82, 1.0], {
           extrapolateLeft: "clamp",
           extrapolateRight: "clamp",
           easing: Easing.bezier(0.34, 1.56, 0.64, 1), // Overshoot settle
         });
       }
     }
+  }
+
+  if (!cursorVisible) {
+    return null;
   }
 
   return (
