@@ -1,6 +1,7 @@
 import React from "react";
 import { interpolate, useCurrentFrame, Easing } from "remotion";
 import { ClickEvent } from "../types";
+import { computeCursorState } from "../lib/cursorPath";
 
 interface CursorOverlayProps {
   events: ClickEvent[];
@@ -11,7 +12,6 @@ interface CursorOverlayProps {
   recordingHeight: number;
 }
 
-const CURSOR_MOVE_DURATION_MS = 800; // Cursor takes 800ms to reach target
 const CLICK_BOUNCE_DURATION_MS = 150;
 
 // macOS arrow cursor SVG path
@@ -33,87 +33,18 @@ export const CursorOverlay: React.FC<CursorOverlayProps> = ({
   const fps = 30;
   const currentMs = (frame / fps) * 1000;
 
-  // Filter to events with positions (clicks and types)
-  const clickEvents = events.filter(
-    (e) =>
-      e.x > 0 &&
-      e.y > 0 &&
-      !e.label?.startsWith("navigate") &&
-      !e.label?.startsWith("screenshot") &&
-      !e.label?.startsWith("scroll")
+  const cursor = computeCursorState(
+    currentMs, events, viewportWidth, viewportHeight, recordingWidth, recordingHeight
   );
 
-  if (clickEvents.length === 0) {
-    return null;
-  }
+  if (!cursor.visible) return null;
 
-  // Map recording coords to content coords
-  const mapX = (x: number) => (x / recordingWidth) * viewportWidth;
-  const mapY = (y: number) => (y / recordingHeight) * viewportHeight;
-
-  // Calculate cursor position
-  let cursorX = mapX(clickEvents[0].x);
-  let cursorY = mapY(clickEvents[0].y);
+  // Click bounce effect — find the last click/type event that just happened
+  const clickEvents = events.filter(e => e.type === "click" || e.type === "type");
   let clickScale = 1.0;
-  let cursorVisible = false;
-
-  // Find the last click that has already happened
-  let lastClickIndex = -1;
   for (let i = clickEvents.length - 1; i >= 0; i--) {
-    if (clickEvents[i].timestamp <= currentMs) {
-      lastClickIndex = i;
-      cursorX = mapX(clickEvents[i].x);
-      cursorY = mapY(clickEvents[i].y);
-      cursorVisible = true;
-      break;
-    }
-  }
-
-  // If there's a next click, animate cursor toward it
-  const nextClickIndex = lastClickIndex + 1;
-  if (nextClickIndex < clickEvents.length) {
-    const nextClick = clickEvents[nextClickIndex];
-    const moveStartTime = nextClick.timestamp - CURSOR_MOVE_DURATION_MS;
-
-    if (currentMs >= moveStartTime && currentMs < nextClick.timestamp) {
-      cursorVisible = true;
-      const fromX = lastClickIndex >= 0 ? mapX(clickEvents[lastClickIndex].x) : viewportWidth / 2;
-      const fromY = lastClickIndex >= 0 ? mapY(clickEvents[lastClickIndex].y) : viewportHeight / 2;
-      const toX = mapX(nextClick.x);
-      const toY = mapY(nextClick.y);
-
-      const progress = interpolate(
-        currentMs,
-        [moveStartTime, nextClick.timestamp],
-        [0, 1],
-        {
-          extrapolateLeft: "clamp",
-          extrapolateRight: "clamp",
-          easing: Easing.bezier(0.25, 0.1, 0.25, 1), // Smooth decelerate
-        }
-      );
-
-      // Quadratic Bézier curve for natural cursor arc
-      const midX = (fromX + toX) / 2 + (toY - fromY) * 0.12;
-      const midY = (fromY + toY) / 2 - (toX - fromX) * 0.12;
-
-      const t = progress;
-      const oneMinusT = 1 - t;
-      cursorX = oneMinusT * oneMinusT * fromX + 2 * oneMinusT * t * midX + t * t * toX;
-      cursorY = oneMinusT * oneMinusT * fromY + 2 * oneMinusT * t * midY + t * t * toY;
-    } else if (currentMs < moveStartTime) {
-      // Cursor hasn't started moving yet — show at last position
-      if (lastClickIndex >= 0) {
-        cursorVisible = true;
-      }
-    }
-  }
-
-  // Click bounce effect
-  if (lastClickIndex >= 0) {
-    const clickTime = clickEvents[lastClickIndex].timestamp;
+    const clickTime = clickEvents[i].timestamp;
     const timeSinceClick = currentMs - clickTime;
-
     if (timeSinceClick >= 0 && timeSinceClick < CLICK_BOUNCE_DURATION_MS) {
       const bounceProgress = timeSinceClick / CLICK_BOUNCE_DURATION_MS;
       if (bounceProgress < 0.4) {
@@ -125,14 +56,12 @@ export const CursorOverlay: React.FC<CursorOverlayProps> = ({
         clickScale = interpolate(bounceProgress, [0.4, 1.0], [0.82, 1.0], {
           extrapolateLeft: "clamp",
           extrapolateRight: "clamp",
-          easing: Easing.bezier(0.34, 1.56, 0.64, 1), // Overshoot settle
+          easing: Easing.bezier(0.34, 1.56, 0.64, 1),
         });
       }
+      break;
     }
-  }
-
-  if (!cursorVisible) {
-    return null;
+    if (clickTime <= currentMs) break; // no more recent clicks
   }
 
   return (
@@ -152,10 +81,10 @@ export const CursorOverlay: React.FC<CursorOverlayProps> = ({
         alt="cursor"
         style={{
           position: "absolute",
-          left: cursorX - 4,
-          top: cursorY - 4,
-          width: 24 * clickScale,
-          height: 24 * clickScale,
+          left: cursor.x - 4,
+          top: cursor.y - 4,
+          width: 24,
+          height: 24,
           transform: `scale(${clickScale})`,
           transformOrigin: "4px 4px",
           filter: "drop-shadow(0 1px 2px rgba(0,0,0,0.3))",

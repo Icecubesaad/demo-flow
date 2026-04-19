@@ -15,7 +15,6 @@ export interface ExecutionResult {
 
 /**
  * Extract a simplified list of interactive elements from the page DOM.
- * Returns a compact string representation for the LLM to parse.
  */
 async function getPageElements(page: Page): Promise<string> {
   return page.evaluate(() => {
@@ -47,8 +46,7 @@ function stripElementDescription(desc: string): string {
 }
 
 /**
- * Resolve an element using AI (page elements → LLM → Playwright locator).
- * Falls back to getByRole/getByLabel/getByPlaceholder/getByText if AI fails.
+ * Resolve an element using AI + fallback locators.
  */
 async function resolveElement(
   page: Page,
@@ -98,7 +96,7 @@ async function resolveElement(
     console.log(`[Executor] AI resolution failed for "${description}": ${err instanceof Error ? err.message : err}`);
   }
 
-  // 2. Fallback: for input-like descriptions, try getByLabel first (matches <label> text)
+  // 2. Fallback: for input-like descriptions, try getByLabel first
   const isInputLike = /input|field|textbox|email|password|search|username/i.test(description);
   if (isInputLike) {
     try {
@@ -108,9 +106,7 @@ async function resolveElement(
         console.log(`[Executor] Fallback getByLabel("${strippedDesc}") resolved (${count} match(es))`);
         return loc.first();
       }
-    } catch {
-      // ignore
-    }
+    } catch {}
 
     try {
       const loc = page.getByPlaceholder(strippedDesc);
@@ -119,16 +115,14 @@ async function resolveElement(
         console.log(`[Executor] Fallback getByPlaceholder("${strippedDesc}") resolved (${count} match(es))`);
         return loc.first();
       }
-    } catch {
-      // ignore
-    }
+    } catch {}
   }
 
   // 3. Fallback: try getByRole with stripped description as name
   try {
     const roles = isInputLike
-      ? ["textbox", "searchbox"] // for inputs, only try input roles
-      : ["button", "link", "textbox", "searchbox", "heading"]; // for buttons/links, try all
+      ? ["textbox", "searchbox"]
+      : ["button", "link", "textbox", "searchbox", "heading"];
     for (const role of roles) {
       const loc = page.getByRole(role as any, { name: strippedDesc });
       const count = await loc.count();
@@ -137,11 +131,9 @@ async function resolveElement(
         return loc.first();
       }
     }
-  } catch {
-    // ignore
-  }
+  } catch {}
 
-  // 4. Fallback: getByLabel (for non-input descriptions that might match labels)
+  // 4. Fallback: getByLabel (for non-input descriptions)
   if (!isInputLike) {
     try {
       const loc = page.getByLabel(strippedDesc);
@@ -150,9 +142,7 @@ async function resolveElement(
         console.log(`[Executor] Fallback getByLabel("${strippedDesc}") resolved (${count} match(es))`);
         return loc.first();
       }
-    } catch {
-      // ignore
-    }
+    } catch {}
   }
 
   // 5. Fallback: getByText with exact match
@@ -165,9 +155,7 @@ async function resolveElement(
         return fallback.first();
       }
     }
-  } catch {
-    // ignore
-  }
+  } catch {}
 
   // 6. Fallback: getByText with partial match
   try {
@@ -179,9 +167,7 @@ async function resolveElement(
         return fallback.first();
       }
     }
-  } catch {
-    // ignore
-  }
+  } catch {}
 
   return null;
 }
@@ -201,140 +187,122 @@ async function getLocatorCenter(
   }
 }
 
-/**
- * Smoothly move the mouse from current position to target using Playwright's
- * native mouse.move() with steps for realistic, visible cursor movement.
- */
-async function smoothMouseMove(
-  page: Page,
-  targetX: number,
-  targetY: number,
-  steps = 25
-): Promise<void> {
-  await page.mouse.move(targetX, targetY, { steps });
+// ─── Pre-computed cursor path ────────────────────────────────────
+// Each waypoint in the cursor's journey across the page.
+interface CursorWaypoint {
+  x: number;
+  y: number;
+  timestamp: number; // ms from start of recording
+  label?: string;
+  type?: "click" | "type" | "navigate" | "scroll" | "screenshot";
+  typingDuration?: number;
 }
 
-export async function executeFlow(
-  jobId: string,
+// ─── Scout pass ──────────────────────────────────────────────────
+// Walks the flow WITHOUT recording. Resolves all elements, records
+// their positions, and builds the full cursor waypoint timeline.
+async function scoutPass(
   steps: StepInstruction[],
   onProgress?: (step: number, total: number) => void
-): Promise<ExecutionResult> {
-  const jobDir = path.join(VIDEOS_DIR, jobId);
-  fs.mkdirSync(jobDir, { recursive: true });
+): Promise<CursorWaypoint[]> {
+  const browser = await chromium.launch({ headless: true });
+  const context = await browser.newContext({ viewport: VIEWPORT });
+  const page = await context.newPage();
 
-  const videoPath = path.join(jobDir, "raw.webm");
-  const eventsPath = path.join(jobDir, "events.json");
-  const events: ClickEvent[] = [];
+  const waypoints: CursorWaypoint[] = [];
+  const startTime = Date.now();
+  let currentX = VIEWPORT.width / 2;
+  let currentY = VIEWPORT.height / 2;
 
-  let browser: Browser | null = null;
-  let context: BrowserContext | null = null;
+  // Cache for resolved locators per page
+  const locatorCache = new Map<string, Locator | null>();
+
+  async function preResolve(fromIndex: number): Promise<void> {
+    const upcoming = steps.slice(fromIndex).filter(
+      (s) => s.action === "click" || s.action === "type"
+    );
+    for (const step of upcoming) {
+      const target = step.description || step.selector;
+      if (!target || locatorCache.has(target)) continue;
+      console.log(`[Scout] Pre-resolving: ${target}`);
+      const locator = await resolveElement(page, target);
+      locatorCache.set(target, locator);
+    }
+  }
 
   try {
-    browser = await chromium.launch({ headless: true });
-    context = await browser.newContext({
-      recordVideo: {
-        dir: jobDir,
-        size: VIEWPORT,
-      },
-      viewport: VIEWPORT,
-    });
-
-    const page = await context.newPage();
-    // Set startTime AFTER video recording starts so timestamps align with video
-    const startTime = Date.now();
-    const totalSteps = steps.length;
-
-    // Cache for pre-resolved locators: description → Locator
-    const locatorCache = new Map<string, Locator | null>();
-
-    /**
-     * Pre-resolve all upcoming click/type elements on the current page.
-     * Called after navigation or page transitions so elements are ready
-     * when we need them — no delay during execution.
-     */
-    async function preResolveUpcomingElements(fromIndex: number): Promise<void> {
-      const upcoming = steps.slice(fromIndex).filter(
-        (s) => s.action === "click" || s.action === "type"
-      );
-      for (const step of upcoming) {
-        const target = step.description || step.selector;
-        if (!target || locatorCache.has(target)) continue;
-        console.log(`[Executor] Pre-resolving: ${target}`);
-        const locator = await resolveElement(page, target);
-        locatorCache.set(target, locator);
-      }
-    }
-
     for (let i = 0; i < steps.length; i++) {
       const step = steps[i];
-      onProgress?.(i, totalSteps);
+      onProgress?.(i, steps.length);
 
       switch (step.action) {
         case "navigate": {
           if (!step.url) break;
-          console.log(`[Executor] Navigating to: ${step.url}`);
-          await page.goto(step.url, {
-            waitUntil: "domcontentloaded",
-            timeout: 20000,
-          });
+          console.log(`[Scout] Navigating to: ${step.url}`);
+          try {
+            await page.goto(step.url, { waitUntil: "domcontentloaded", timeout: 30000 });
+          } catch {
+            console.log(`[Scout] Navigation timeout, retrying...`);
+            await page.goto(step.url, { waitUntil: "domcontentloaded", timeout: 30000 });
+          }
           await page.waitForTimeout(1500);
-          events.push({
-            x: VIEWPORT.width / 2,
-            y: VIEWPORT.height / 2,
+          currentX = VIEWPORT.width / 2;
+          currentY = VIEWPORT.height / 2;
+          waypoints.push({
+            x: currentX, y: currentY,
             timestamp: Date.now() - startTime,
             label: `navigate: ${step.url}`,
+            type: "navigate",
           });
-          // Pre-resolve all upcoming elements on this new page
           locatorCache.clear();
-          await preResolveUpcomingElements(i + 1);
+          await preResolve(i + 1);
           break;
         }
 
         case "click": {
           const target = step.description || step.selector;
           if (!target) break;
-
-          console.log(`[Executor] Clicking: ${target}`);
-          // Use cached locator if available, otherwise resolve now
+          console.log(`[Scout] Scouting click: ${target}`);
           let locator = locatorCache.get(target) ?? await resolveElement(page, target);
           if (!locatorCache.has(target)) locatorCache.set(target, locator);
 
           if (locator) {
             const center = await getLocatorCenter(locator);
             if (center) {
-              // Move cursor to target
-              await smoothMouseMove(page, center.x, center.y, 30);
-              // Hover briefly so cursor visibly arrives before clicking
-              await page.waitForTimeout(300);
-              // Record event AFTER hover — this is the "click moment"
-              events.push({
-                x: center.x,
-                y: center.y,
+              waypoints.push({
+                x: center.x, y: center.y,
                 timestamp: Date.now() - startTime,
                 label: step.label || `click: ${target}`,
                 type: "click",
               });
+              currentX = center.x;
+              currentY = center.y;
             }
 
+            // Actually click to advance the page state
             try {
+              const urlBefore = page.url();
               await locator.click({ timeout: 3000 });
               await page.waitForTimeout(500);
-              // Page may have changed after click — clear cache and re-resolve
-              locatorCache.clear();
-              await preResolveUpcomingElements(i + 1);
+              // Only clear cache + re-resolve if the page actually navigated
+              const urlAfter = page.url();
+              if (urlBefore !== urlAfter) {
+                console.log(`[Scout] Page navigated: ${urlBefore} → ${urlAfter}`);
+                locatorCache.clear();
+                await preResolve(i + 1);
+              }
             } catch {
-              console.warn(`[Executor] Click action failed for: ${target}, skipping`);
+              console.warn(`[Scout] Click failed for: ${target}`);
             }
           } else {
-            console.warn(`[Executor] Could not locate element: ${target}, skipping`);
+            console.warn(`[Scout] Could not locate: ${target}`);
           }
           break;
         }
 
         case "scroll": {
           const pixels = step.pixels || 500;
-          console.log(`[Executor] Scrolling: ${pixels}px`);
-          // Smooth scroll in increments for visible motion
+          console.log(`[Scout] Scrolling: ${pixels}px`);
           const scrollSteps = 5;
           const scrollPerStep = pixels / scrollSteps;
           for (let s = 0; s < scrollSteps; s++) {
@@ -342,12 +310,11 @@ export async function executeFlow(
             await page.waitForTimeout(100);
           }
           await page.waitForTimeout(400);
-
-          events.push({
-            x: VIEWPORT.width / 2,
-            y: VIEWPORT.height / 2,
+          waypoints.push({
+            x: VIEWPORT.width / 2, y: VIEWPORT.height / 2,
             timestamp: Date.now() - startTime,
             label: step.label || `scroll: ${pixels}px`,
+            type: "scroll",
           });
           break;
         }
@@ -355,63 +322,190 @@ export async function executeFlow(
         case "type": {
           const target = step.description || step.selector;
           if (!target) break;
-
-          console.log(`[Executor] Typing into: ${target}`);
-          // Use cached locator if available
+          console.log(`[Scout] Scouting type: ${target}`);
           let locator = locatorCache.get(target) ?? await resolveElement(page, target);
           if (!locatorCache.has(target)) locatorCache.set(target, locator);
 
           if (locator) {
             const center = await getLocatorCenter(locator);
             if (center) {
-              // Move cursor to input field
-              await smoothMouseMove(page, center.x, center.y, 30);
-              // Hover briefly
-              await page.waitForTimeout(200);
-              // Click to focus the input
-              await page.mouse.click(center.x, center.y);
-              await page.waitForTimeout(150);
-              // Record event — this is the "click on input" moment
-              const typingDuration = step.value ? step.value.length * 30 : 0;
-              events.push({
-                x: center.x,
-                y: center.y,
+              const typingDuration = step.value ? step.value.length * 50 : 0;
+              waypoints.push({
+                x: center.x, y: center.y,
                 timestamp: Date.now() - startTime,
                 label: step.label || `type into: ${target}`,
                 type: "type",
                 typingDuration,
               });
+              currentX = center.x;
+              currentY = center.y;
             }
 
+            // Actually type to advance the page state
             try {
+              await locator.click({ timeout: 3000 });
               await locator.fill("");
               if (step.value) {
-                // Estimate typing duration for zoom (value.length * 30ms per char)
-                await page.keyboard.type(step.value, { delay: 30 });
+                await page.keyboard.type(step.value, { delay: 50 });
               }
               await page.waitForTimeout(300);
             } catch {
-              console.warn(`[Executor] Type action failed for: ${target}, skipping`);
+              console.warn(`[Scout] Type failed for: ${target}`);
             }
           } else {
-            console.warn(`[Executor] Could not locate element: ${target}, skipping`);
+            console.warn(`[Scout] Could not locate: ${target}`);
           }
           break;
         }
 
         case "wait": {
-          const duration = step.duration || 1500;
-          await page.waitForTimeout(duration);
+          await page.waitForTimeout(step.duration || 1500);
           break;
         }
 
         case "screenshot": {
-          events.push({
-            x: VIEWPORT.width / 2,
-            y: VIEWPORT.height / 2,
+          waypoints.push({
+            x: currentX, y: currentY,
             timestamp: Date.now() - startTime,
             label: step.label || "screenshot moment",
+            type: "screenshot",
           });
+          break;
+        }
+      }
+    }
+  } finally {
+    await context.close();
+    await browser.close();
+  }
+
+  return waypoints;
+}
+
+// ─── Recording pass ──────────────────────────────────────────────
+// Replays the flow WITH video recording. No LLM calls, no element
+// resolution — just fast, deterministic execution using pre-computed
+// positions. CSS hover/focus effects are suppressed so the Remotion
+// cursor overlay is the sole source of cursor animation.
+// Returns re-timestamped waypoints that match the recording timeline.
+async function recordingPass(
+  steps: StepInstruction[],
+  waypoints: CursorWaypoint[],
+  jobDir: string
+): Promise<{ videoPath: string; duration: number; retimedWaypoints: CursorWaypoint[] }> {
+  const videoPath = path.join(jobDir, "raw.webm");
+
+  const browser = await chromium.launch({ headless: true });
+  const context = await browser.newContext({
+    recordVideo: { dir: jobDir, size: VIEWPORT },
+    viewport: VIEWPORT,
+  });
+  const page = await context.newPage();
+
+  // Inject CSS to suppress hover/focus visual effects
+  // so the Remotion cursor overlay is the sole cursor
+  await page.addInitScript(() => {
+    const style = document.createElement('style');
+    style.textContent = `
+      *:hover { transition: none !important; }
+      *:focus { outline: none !important; box-shadow: none !important; }
+      *:active { transform: none !important; }
+      * { cursor: none !important; }
+    `;
+    document.head.appendChild(style);
+  });
+
+  const startTime = Date.now();
+  let waypointIdx = 0;
+  const retimedWaypoints: CursorWaypoint[] = [];
+
+  // Helper: consume next waypoint and re-timestamp it to recording timeline
+  function consumeWaypoint(): CursorWaypoint | undefined {
+    if (waypointIdx < waypoints.length) {
+      const wp = waypoints[waypointIdx++];
+      // Re-timestamp to the recording pass timeline
+      const retimed: CursorWaypoint = {
+        ...wp,
+        timestamp: Date.now() - startTime,
+      };
+      retimedWaypoints.push(retimed);
+      return wp; // return original (with positions) for coordinate use
+    }
+    return undefined;
+  }
+
+  try {
+    for (let i = 0; i < steps.length; i++) {
+      const step = steps[i];
+
+      switch (step.action) {
+        case "navigate": {
+          if (!step.url) break;
+          await page.goto(step.url, { waitUntil: "domcontentloaded", timeout: 30000 });
+          await page.waitForTimeout(1500);
+          consumeWaypoint();
+          break;
+        }
+
+        case "click": {
+          const target = step.description || step.selector;
+          if (!target) break;
+          const wp = consumeWaypoint();
+          if (wp) {
+            // Move cursor to target position
+            await page.mouse.move(wp.x, wp.y, { steps: 20 });
+            await page.waitForTimeout(200);
+            // Click at the pre-computed position
+            await page.mouse.click(wp.x, wp.y);
+            await page.waitForTimeout(500);
+          } else {
+            console.warn(`[Recording] No waypoint for click: ${target}, skipping`);
+          }
+          break;
+        }
+
+        case "scroll": {
+          const pixels = step.pixels || 500;
+          const scrollSteps = 5;
+          const scrollPerStep = pixels / scrollSteps;
+          for (let s = 0; s < scrollSteps; s++) {
+            await page.mouse.wheel(0, scrollPerStep);
+            await page.waitForTimeout(100);
+          }
+          await page.waitForTimeout(400);
+          consumeWaypoint();
+          break;
+        }
+
+        case "type": {
+          const target = step.description || step.selector;
+          if (!target) break;
+          const wp = consumeWaypoint();
+          if (wp) {
+            // Move cursor to input position
+            await page.mouse.move(wp.x, wp.y, { steps: 20 });
+            await page.waitForTimeout(150);
+            // Click to focus the input
+            await page.mouse.click(wp.x, wp.y);
+            await page.waitForTimeout(100);
+            // Clear and type using keyboard (no locator needed)
+            await page.keyboard.press("Control+a");
+            await page.keyboard.press("Backspace");
+            if (step.value) {
+              await page.keyboard.type(step.value, { delay: 50 });
+            }
+          }
+          await page.waitForTimeout(300);
+          break;
+        }
+
+        case "wait": {
+          await page.waitForTimeout(step.duration || 1500);
+          break;
+        }
+
+        case "screenshot": {
+          consumeWaypoint();
           break;
         }
       }
@@ -423,33 +517,63 @@ export async function executeFlow(
       await page.waitForTimeout(3000 - elapsed);
     }
 
-    // Close context to finalize video recording
     await context.close();
     await browser.close();
 
-    // Rename the video file from Playwright's auto-generated name
+    // Rename the video file
     const files = fs.readdirSync(jobDir);
     const webmFile = files.find((f) => f.endsWith(".webm"));
     if (webmFile) {
-      const autoPath = path.join(jobDir, webmFile);
-      fs.renameSync(autoPath, videoPath);
+      fs.renameSync(path.join(jobDir, webmFile), videoPath);
     }
 
-    const duration = Date.now() - startTime;
-
-    // Write events log
-    const eventLog: EventLog = {
-      events,
-      duration,
-      viewport: VIEWPORT,
-      url: steps.find((s) => s.action === "navigate")?.url || "",
-    };
-    fs.writeFileSync(eventsPath, JSON.stringify(eventLog, null, 2));
-
-    return { videoPath, eventsPath, duration };
+    return { videoPath, duration: Date.now() - startTime, retimedWaypoints };
   } catch (err) {
-    if (context) await context.close().catch(() => {});
-    if (browser) await browser.close().catch(() => {});
+    await context.close().catch(() => {});
+    await browser.close().catch(() => {});
     throw err;
   }
+}
+
+// ─── Main entry point ─────────────────────────────────────────────
+export async function executeFlow(
+  jobId: string,
+  steps: StepInstruction[],
+  onProgress?: (step: number, total: number) => void
+): Promise<ExecutionResult> {
+  const jobDir = path.join(VIDEOS_DIR, jobId);
+  fs.mkdirSync(jobDir, { recursive: true });
+
+  const videoPath = path.join(jobDir, "raw.webm");
+  const eventsPath = path.join(jobDir, "events.json");
+
+  // Pass 1: Scout — resolve all elements, build cursor path
+  console.log(`[Executor] === Scout pass ===`);
+  const waypoints = await scoutPass(steps, onProgress);
+  console.log(`[Executor] Scout complete: ${waypoints.length} waypoints`);
+
+  // Pass 2: Recording — fast replay with video capture
+  console.log(`[Executor] === Recording pass ===`);
+  const { duration, retimedWaypoints } = await recordingPass(steps, waypoints, jobDir);
+  console.log(`[Executor] Recording complete: ${duration}ms`);
+
+  // Build event log from re-timed waypoints (Remotion uses these for cursor + zoom)
+  const events: ClickEvent[] = retimedWaypoints.map((wp) => ({
+    x: wp.x,
+    y: wp.y,
+    timestamp: wp.timestamp,
+    label: wp.label,
+    type: wp.type,
+    typingDuration: wp.typingDuration,
+  }));
+
+  const eventLog: EventLog = {
+    events,
+    duration,
+    viewport: VIEWPORT,
+    url: steps.find((s) => s.action === "navigate")?.url || "",
+  };
+  fs.writeFileSync(eventsPath, JSON.stringify(eventLog, null, 2));
+
+  return { videoPath, eventsPath, duration };
 }

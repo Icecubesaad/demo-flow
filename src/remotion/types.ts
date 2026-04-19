@@ -3,7 +3,7 @@ export interface ClickEvent {
   y: number;
   timestamp: number;
   label?: string;
-  type?: "click" | "type"; // distinguishes click from type events
+  type?: "click" | "type" | "navigate" | "scroll" | "screenshot";
   typingDuration?: number; // ms the typing takes (for zoom to stay during typing)
 }
 
