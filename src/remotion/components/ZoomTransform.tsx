@@ -19,10 +19,10 @@ interface ZoomTransformProps {
 
 // Zoom config
 const CLICK_SCALE = 1.8;       // Zoom level for button clicks
-const FORM_SCALE = 1.5;        // Zoom level for form fields — enough to see the whole field
+const FORM_SCALE = 2.5;        // Zoom level for form fields — only the field visible
 const MIN_SCALE = 1.0;
-const ZOOM_OUT_MS = 500;       // Ease out after action
-const ZOOM_DWELL_MS = 200;     // Hold zoom after click
+const ZOOM_OUT_MS = 800;       // Ease out after action (slower for smoothness)
+const ZOOM_DWELL_MS = 1000;    // Hold zoom after click/type for 1s pause
 
 export const ZoomTransform: React.FC<ZoomTransformProps> = ({
   events,
@@ -53,12 +53,22 @@ export const ZoomTransform: React.FC<ZoomTransformProps> = ({
     // ── Cursor is moving toward a target ──
     const targetScale = cursor.isTypeTarget ? FORM_SCALE : CLICK_SCALE;
 
-    if (cursor.currentTargetType === "type" || (cursor.currentTargetType === "click" && cursor.nextTargetIsClose)) {
-      // Already zoomed in from a previous form field, and next target is close
-      // → Stay zoomed, follow the cursor movement (pan the zoom center)
+    if (cursor.movedFromCloseTarget) {
+      // Moving from a nearby target (e.g. email → password field)
+      // → Stay zoomed, LINEARLY pan the zoom center from previous target to next target
+      // Don't follow cursor's Bézier path — just interpolate between the two field positions
       scale = targetScale;
-      zoomCenterX = cursor.x; // follow cursor position
-      zoomCenterY = cursor.y;
+      const clickEvents = events.filter(e => e.type === "click" || e.type === "type");
+      // Find the last event before the current approaching target
+      for (let i = clickEvents.length - 1; i >= 0; i--) {
+        if (clickEvents[i].timestamp <= currentMs) {
+          const prevTargetX = mapX(clickEvents[i].x);
+          const prevTargetY = mapY(clickEvents[i].y);
+          zoomCenterX = interpolate(cursor.approachProgress, [0, 1], [prevTargetX, cursor.targetX]);
+          zoomCenterY = interpolate(cursor.approachProgress, [0, 1], [prevTargetY, cursor.targetY]);
+          break;
+        }
+      }
     } else {
       // Normal approach: zoom in proportionally as cursor approaches
       scale = MIN_SCALE + (targetScale - MIN_SCALE) * cursor.approachProgress;
@@ -77,24 +87,25 @@ export const ZoomTransform: React.FC<ZoomTransformProps> = ({
         if (evt.type === "type" && evt.typingDuration) {
           // ── Typing event: stay zoomed during entire typing duration ──
           const typingEnd = evt.timestamp + evt.typingDuration;
+          const dwellEnd = typingEnd + ZOOM_DWELL_MS; // 1s pause after typing
 
-          if (currentMs < typingEnd) {
-            // Still typing — stay zoomed on the field (no pan-right)
+          if (currentMs < dwellEnd) {
+            // Still typing or in post-typing dwell — stay zoomed
             scale = targetScale;
             zoomCenterX = mapX(evt.x);
             zoomCenterY = mapY(evt.y);
           } else {
-            // Typing done — zoom out only if next target isn't close
+            // Dwell done — zoom out only if next target isn't close
             if (cursor.nextTargetIsClose) {
               // Next field is nearby — stay zoomed, don't zoom out
-              scale = FORM_SCALE;
+              scale = targetScale;
               zoomCenterX = mapX(evt.x);
               zoomCenterY = mapY(evt.y);
             } else {
-              const zoomOutEnd = typingEnd + ZOOM_OUT_MS;
+              const zoomOutEnd = dwellEnd + ZOOM_OUT_MS;
               const progress = interpolate(
                 currentMs,
-                [typingEnd, zoomOutEnd],
+                [dwellEnd, zoomOutEnd],
                 [1, 0],
                 { extrapolateLeft: "clamp", extrapolateRight: "clamp", easing: Easing.bezier(0.25, 0.1, 0.25, 1) }
               );
@@ -105,20 +116,21 @@ export const ZoomTransform: React.FC<ZoomTransformProps> = ({
           }
         } else {
           // ── Click event: dwell then zoom out ──
-          const dwellEnd = evt.timestamp + ZOOM_DWELL_MS;
-          const zoomOutEnd = dwellEnd + ZOOM_OUT_MS;
+          const dwellEnd = evt.timestamp + ZOOM_DWELL_MS; // 1s pause after click
 
           if (currentMs < dwellEnd) {
             scale = targetScale;
             zoomCenterX = mapX(evt.x);
             zoomCenterY = mapY(evt.y);
-          } else if (currentMs < zoomOutEnd) {
-            // Zoom out only if next target isn't close
+          } else {
+            // Dwell done — zoom out only if next target isn't close
             if (cursor.nextTargetIsClose) {
+              // Next field is nearby — stay zoomed, don't zoom out
               scale = targetScale;
               zoomCenterX = mapX(evt.x);
               zoomCenterY = mapY(evt.y);
             } else {
+              const zoomOutEnd = dwellEnd + ZOOM_OUT_MS;
               const progress = interpolate(
                 currentMs,
                 [dwellEnd, zoomOutEnd],
@@ -131,12 +143,12 @@ export const ZoomTransform: React.FC<ZoomTransformProps> = ({
             }
           }
         }
-        break;
+        break; // only process the most recent action
       }
     }
   }
 
-  scale = Math.max(MIN_SCALE, Math.min(CLICK_SCALE, scale));
+  scale = Math.max(MIN_SCALE, Math.min(FORM_SCALE, scale));
 
   // Calculate transform: zoom toward the target point
   const translateX = (1 - scale) * zoomCenterX;

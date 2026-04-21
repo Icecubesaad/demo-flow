@@ -18,7 +18,7 @@ async function convertWebmToMp4(
 ): Promise<void> {
   return new Promise((resolve, reject) => {
     ffmpeg(inputPath)
-      .outputOptions(["-c:v", "libx264", "-preset", "fast", "-crf", "22", "-an"])
+      .outputOptions(["-c:v", "libx264", "-preset", "slow", "-crf", "18", "-pix_fmt", "yuv420p", "-an"])
       .output(outputPath)
       .on("end", () => resolve())
       .on("error", (err) => reject(new Error(`FFmpeg webm→mp4 error: ${err.message}`)))
@@ -88,6 +88,7 @@ export async function renderCinematicVideo(
     serveUrl: bundleLocation,
     codec: "h264",
     outputLocation: outputPath,
+    crf: 18,
     inputProps: {
       eventLog,
       videoSrc: `jobs/${jobId}/recording.mp4`,

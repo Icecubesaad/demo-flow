@@ -18,6 +18,7 @@ export interface CursorState {
   typingDuration: number; // ms of typing (for zoom to persist)
   nextTargetIsClose: boolean; // next target is nearby — don't zoom out
   currentTargetType: "click" | "type" | null; // type of the current stationary target
+  movedFromCloseTarget: boolean; // cursor moved from a nearby previous target — stay zoomed
 }
 
 // How long the cursor takes to move from one point to the next
@@ -55,6 +56,7 @@ export function computeCursorState(
     typingDuration: 0,
     nextTargetIsClose: false,
     currentTargetType: null,
+    movedFromCloseTarget: false,
   };
 
   if (targets.length === 0) return defaultState;
@@ -77,6 +79,14 @@ export function computeCursorState(
         { extrapolateLeft: "clamp", extrapolateRight: "clamp" }
       );
       const { x, y } = bezierPoint(fromX, fromY, toX, toY, easeProgress(progress));
+      // Check if this first target is close to the one after it
+      let firstTargetIsClose = false;
+      if (targets.length > 1) {
+        const nextX = mapX(targets[1].x);
+        const nextY = mapY(targets[1].y);
+        const dist = Math.sqrt((nextX - toX) ** 2 + (nextY - toY) ** 2);
+        firstTargetIsClose = dist < CLOSE_TARGET_THRESHOLD_PX;
+      }
       return {
         x, y,
         visible: true,
@@ -86,6 +96,9 @@ export function computeCursorState(
         targetY: toY,
         isTypeTarget: firstTarget.type === "type",
         typingDuration: firstTarget.typingDuration || 0,
+        nextTargetIsClose: firstTargetIsClose,
+        currentTargetType: null, // no previous target yet
+        movedFromCloseTarget: false, // no previous target to move from
       };
     }
     // Not moving yet — cursor hidden
@@ -124,6 +137,19 @@ export function computeCursorState(
         { extrapolateLeft: "clamp", extrapolateRight: "clamp" }
       );
       const { x, y } = bezierPoint(fromX, fromY, toX, toY, easeProgress(rawProgress));
+      // Check if the target we're approaching is close to the one after it
+      let approachingTargetIsClose = false;
+      if (nextIdx + 1 < targets.length) {
+        const afterNextX = mapX(targets[nextIdx + 1].x);
+        const afterNextY = mapY(targets[nextIdx + 1].y);
+        const dist = Math.sqrt((afterNextX - toX) ** 2 + (afterNextY - toY) ** 2);
+        approachingTargetIsClose = dist < CLOSE_TARGET_THRESHOLD_PX;
+      }
+      // Check if the previous target (where we came from) was a type field
+      const prevTargetType = targets[lastIdx].type as "click" | "type";
+      // Check if distance from previous target to current approaching target is close
+      const distFromPrev = Math.sqrt((toX - fromX) ** 2 + (toY - fromY) ** 2);
+      const movedFromCloseTarget = distFromPrev < CLOSE_TARGET_THRESHOLD_PX;
       return {
         x, y,
         visible: true,
@@ -133,6 +159,9 @@ export function computeCursorState(
         targetY: toY,
         isTypeTarget: nextTarget.type === "type",
         typingDuration: nextTarget.typingDuration || 0,
+        nextTargetIsClose: approachingTargetIsClose,
+        currentTargetType: prevTargetType,
+        movedFromCloseTarget, // new field
       };
     }
   }
@@ -159,6 +188,7 @@ export function computeCursorState(
     typingDuration: lastIdx >= 0 ? targets[lastIdx].typingDuration || 0 : 0,
     nextTargetIsClose,
     currentTargetType: lastIdx >= 0 ? (targets[lastIdx].type as "click" | "type") : null,
+    movedFromCloseTarget: false, // stationary — not moving from anywhere
   };
 }
 

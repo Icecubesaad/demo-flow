@@ -238,7 +238,7 @@ async function scoutPass(
       switch (step.action) {
         case "navigate": {
           if (!step.url) break;
-          console.log(`[Scout] Navigating to: ${step.url}`);
+          console.log(`[Scout] Step ${i+1}/${steps.length}: navigate → ${step.url}`);
           try {
             await page.goto(step.url, { waitUntil: "domcontentloaded", timeout: 30000 });
           } catch {
@@ -262,7 +262,7 @@ async function scoutPass(
         case "click": {
           const target = step.description || step.selector;
           if (!target) break;
-          console.log(`[Scout] Scouting click: ${target}`);
+          console.log(`[Scout] Step ${i+1}/${steps.length}: click → ${target}`);
           let locator = locatorCache.get(target) ?? await resolveElement(page, target);
           if (!locatorCache.has(target)) locatorCache.set(target, locator);
 
@@ -322,7 +322,7 @@ async function scoutPass(
         case "type": {
           const target = step.description || step.selector;
           if (!target) break;
-          console.log(`[Scout] Scouting type: ${target}`);
+          console.log(`[Scout] Step ${i+1}/${steps.length}: type → ${target}`);
           let locator = locatorCache.get(target) ?? await resolveElement(page, target);
           if (!locatorCache.has(target)) locatorCache.set(target, locator);
 
@@ -442,7 +442,12 @@ async function recordingPass(
         case "navigate": {
           if (!step.url) break;
           await page.goto(step.url, { waitUntil: "domcontentloaded", timeout: 30000 });
-          await page.waitForTimeout(1500);
+          try {
+            await page.waitForLoadState("networkidle", { timeout: 10000 });
+          } catch {
+            // networkidle can timeout on pages with persistent connections
+          }
+          await page.waitForTimeout(1000);
           consumeWaypoint();
           break;
         }
@@ -456,8 +461,24 @@ async function recordingPass(
             await page.mouse.move(wp.x, wp.y, { steps: 20 });
             await page.waitForTimeout(200);
             // Click at the pre-computed position
+            const urlBefore = page.url();
             await page.mouse.click(wp.x, wp.y);
-            await page.waitForTimeout(500);
+            // If page navigated, wait for it to fully load
+            const urlAfter = page.url();
+            if (urlBefore !== urlAfter) {
+              console.log(`[Recording] Page navigated after click, waiting for load...`);
+              try {
+                await page.waitForLoadState("networkidle", { timeout: 10000 });
+              } catch {
+                // networkidle can timeout on pages with persistent connections
+                await page.waitForLoadState("domcontentloaded", { timeout: 5000 });
+              }
+              await page.waitForTimeout(500);
+            } else {
+              await page.waitForTimeout(500);
+            }
+            // 1s pause after click action completes
+            await page.waitForTimeout(1000);
           } else {
             console.warn(`[Recording] No waypoint for click: ${target}, skipping`);
           }
@@ -496,6 +517,8 @@ async function recordingPass(
             }
           }
           await page.waitForTimeout(300);
+          // 1s pause after type action completes
+          await page.waitForTimeout(1000);
           break;
         }
 
@@ -549,7 +572,11 @@ export async function executeFlow(
 
   // Pass 1: Scout — resolve all elements, build cursor path
   console.log(`[Executor] === Scout pass ===`);
-  const waypoints = await scoutPass(steps, onProgress);
+  const scoutPromise = scoutPass(steps, onProgress);
+  const scoutTimeout = new Promise<CursorWaypoint[]>((_, reject) =>
+    setTimeout(() => reject(new Error("Scout pass timed out after 120s")), 120000)
+  );
+  const waypoints = await Promise.race([scoutPromise, scoutTimeout]);
   console.log(`[Executor] Scout complete: ${waypoints.length} waypoints`);
 
   // Pass 2: Recording — fast replay with video capture

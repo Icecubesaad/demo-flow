@@ -9,7 +9,7 @@ import OpenAI from "openai";
 
 const URL = "https://openllm-studio.vercel.app";
 const DESCRIPTION = "Click on sign in then click on join your team button, add email and password and then click sign up and then click on download for windows";
-const MODEL = "nvidia/nemotron-3-super-120b-a12b:free";
+const MODEL = "openai/gpt-oss-120b:free";
 
 async function main() {
   console.log("=== DemoFlow Pipeline Test ===\n");

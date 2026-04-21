@@ -24,18 +24,39 @@ export const DemoVideo: React.FC<DemoVideoProps> = ({
 }) => {
   const { width, height } = useVideoConfig();
 
-  // Window frame dimensions with generous padding
-  const padding = 60;
-  const frameWidth = width - padding * 2;
-  const frameHeight = height - padding * 2;
-  const titleBarHeight = 40;
-  const contentWidth = frameWidth;
-  const contentHeight = frameHeight - titleBarHeight;
-
   // Original recording viewport — used for normalizing click coordinates
   const recordingViewport = eventLog.viewport;
-  const scaleX = contentWidth / recordingViewport.width;
-  const scaleY = contentHeight / recordingViewport.height;
+
+  // Size the Mac window frame to match the recording's aspect ratio
+  // so the video fills the entire content area without gaps or cropping
+  const padding = 60;
+  const titleBarHeight = 40;
+  const recordingAspect = recordingViewport.width / recordingViewport.height;
+
+  // Calculate frame dimensions: content area must have the same aspect as the recording
+  // contentWidth / contentHeight = recordingAspect
+  // contentWidth = frameWidth, contentHeight = frameHeight - titleBarHeight
+  // So: frameWidth / (frameHeight - titleBarHeight) = recordingAspect
+  const maxFrameWidth = width - padding * 2;
+  const maxFrameHeight = height - padding * 2;
+
+  let frameWidth: number;
+  let frameHeight: number;
+
+  // Try fitting to max width first
+  const frameHeightForMaxWidth = maxFrameWidth / recordingAspect + titleBarHeight;
+  if (frameHeightForMaxWidth <= maxFrameHeight) {
+    frameWidth = maxFrameWidth;
+    frameHeight = frameHeightForMaxWidth;
+  } else {
+    // Fit to max height instead
+    frameHeight = maxFrameHeight;
+    frameWidth = (frameHeight - titleBarHeight) * recordingAspect;
+  }
+
+  // Content area exactly matches the recording aspect ratio
+  const contentWidth = frameWidth;
+  const contentHeight = frameHeight - titleBarHeight;
 
   return (
     <AbsoluteFill>
@@ -46,8 +67,8 @@ export const DemoVideo: React.FC<DemoVideoProps> = ({
       <div
         style={{
           position: "absolute",
-          left: padding,
-          top: padding,
+          left: (width - frameWidth) / 2,
+          top: (height - frameHeight) / 2,
           width: frameWidth,
           height: frameHeight,
         }}

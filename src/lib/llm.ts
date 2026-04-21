@@ -43,10 +43,10 @@ Example — user says "scroll through hero, scroll to Features, scroll to How it
 
 // Model fallback chain — try each free model in order
 const FREE_MODELS = [
+  "openai/gpt-oss-120b:free",
   "meta-llama/llama-3.3-70b-instruct:free",
   "nvidia/nemotron-3-super-120b-a12b:free",
   "qwen/qwen3-coder-480b-a35b:free",
-  "openai/gpt-oss-120b:free",
 ];
 
 export async function generateScript(
@@ -210,7 +210,7 @@ Match the element text/name exactly as it appears in the list above. Do NOT add 
           temperature: 0,
           max_tokens: 200,
         },
-        { timeout: 15000 }
+        { timeout: 8000 }
       );
 
       const content = response.choices[0]?.message?.content?.trim();
@@ -222,7 +222,13 @@ Match the element text/name exactly as it appears in the list above. Do NOT add 
 
       const locator = JSON.parse(jsonMatch[0]);
       if (locator.method) return JSON.stringify(locator);
-    } catch {
+    } catch (err: unknown) {
+      // Skip immediately on rate limit — don't waste time on 429s
+      const msg = err instanceof Error ? err.message : String(err);
+      if (/429|rate.limit/i.test(msg)) {
+        console.log(`[LLM] Element resolution: ${model} rate-limited, skipping`);
+        continue;
+      }
       continue;
     }
   }
