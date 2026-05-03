@@ -1,10 +1,18 @@
 import { chromium, Browser, BrowserContext, Page, Locator } from "playwright";
-import { ClickEvent, EventLog, StepInstruction } from "@/remotion/types";
-import { resolveElementWithAI } from "@/lib/llm";
+import { ActivitySegment, ClickEvent, EventLog, StepInstruction } from "@/remotion/types";
+import { resolveElementWithVision, verifyCoordinate, checkElementVisible } from "@/lib/vision-resolver";
+import { setJobIdForCostTracking } from "@/lib/cost-tracker";
 import path from "path";
 import fs from "fs";
 
-const VIEWPORT = { width: 1920, height: 1080 };
+const CAPTURE_PRESETS = {
+  laptop: { width: 1440, height: 900 },  // Laptop — content fills naturally, best for most sites
+  hd:     { width: 1920, height: 1080 }, // Full HD — good for wide sites
+  qhd:    { width: 2560, height: 1440 }, // QHD — only for ultra-wide dashboards
+  uhd:    { width: 3840, height: 2160 },
+} as const;
+const CAPTURE_TIER = (process.env.DEMOFLOW_CAPTURE_TIER ?? "laptop") as keyof typeof CAPTURE_PRESETS;
+const VIEWPORT = CAPTURE_PRESETS[CAPTURE_TIER];
 const VIDEOS_DIR = path.join(process.cwd(), "videos");
 
 export interface ExecutionResult {
@@ -13,29 +21,44 @@ export interface ExecutionResult {
   duration: number;
 }
 
-/**
- * Extract a simplified list of interactive elements from the page DOM.
- */
-async function getPageElements(page: Page): Promise<string> {
-  return page.evaluate(() => {
-    const elements: Array<{ tag: string; role: string; text: string; name: string; placeholder: string; href: string; type: string }> = [];
-    const selectors = 'a, button, input, textarea, select, [role="button"], [role="link"], [role="tab"], h1, h2, h3, [onclick]';
-    document.querySelectorAll(selectors).forEach((el) => {
-      const htmlEl = el as HTMLElement;
-      const tag = htmlEl.tagName.toLowerCase();
-      const text = (htmlEl.textContent || '').trim().slice(0, 80);
-      const role = htmlEl.getAttribute('role') || '';
-      const name = htmlEl.getAttribute('aria-label') || htmlEl.getAttribute('name') || '';
-      const placeholder = htmlEl.getAttribute('placeholder') || '';
-      const href = htmlEl.getAttribute('href') || '';
-      const type = htmlEl.getAttribute('type') || '';
-      if (text || name || placeholder || href) {
-        elements.push({ tag, role, text, name, placeholder, href, type });
-      }
-    });
-    return JSON.stringify(elements.slice(0, 60));
-  });
+// ─── Auth options ──────────────────────────────────────────────────
+
+export interface AuthOptions {
+  mode: "none" | "cookies" | "storageState" | "browserbase";
+  cookies?: Array<{
+    name: string;
+    value: string;
+    domain: string;
+    path?: string;
+    expires?: number;
+    httpOnly?: boolean;
+    secure?: boolean;
+    sameSite?: "Strict" | "Lax" | "None";
+  }>;
+  storageState?: object;
+  browserbaseContextId?: string;
 }
+
+async function makeContext(
+  browser: Browser,
+  auth?: AuthOptions,
+  recordVideo?: { dir: string; size: { width: number; height: number } }
+): Promise<BrowserContext> {
+  const opts: Record<string, unknown> = { viewport: VIEWPORT };
+  if (recordVideo) {
+    opts.recordVideo = recordVideo;
+  }
+  if (auth?.mode === "storageState" && auth.storageState) {
+    opts.storageState = auth.storageState;
+  }
+  const ctx = await browser.newContext(opts);
+  if (auth?.mode === "cookies" && auth.cookies?.length) {
+    await ctx.addCookies(auth.cookies);
+  }
+  return ctx;
+}
+
+// getPageElements removed — superseded by vision-resolver's getPageElementHints
 
 /**
  * Strip trailing generic words from element descriptions.
@@ -46,128 +69,142 @@ function stripElementDescription(desc: string): string {
 }
 
 /**
- * Resolve an element using AI + fallback locators.
+ * Resolve an element to pixel coordinates using vision + fallback locators.
+ * Returns {x, y} in viewport coordinates, or null if unresolvable.
  */
 async function resolveElement(
   page: Page,
   description: string
-): Promise<Locator | null> {
+): Promise<{ x: number; y: number } | null> {
   const strippedDesc = stripElementDescription(description);
 
-  // 1. Try AI resolution using page elements
+  // 1. Try vision-grounded resolution (screenshot + GPT-4.1-mini)
   try {
-    const elementsJson = await getPageElements(page);
-    const locatorJson = await resolveElementWithAI(elementsJson, description);
+    const visionResult = await resolveElementWithVision(page, description);
+    if (visionResult && visionResult.confidence > 0.3) {
+      // Sanity check: coordinates should be reasonable (not at extreme edges)
+      const EDGE_MARGIN = 50;
+      const isNearEdge =
+        visionResult.x < EDGE_MARGIN ||
+        visionResult.x > VIEWPORT.width - EDGE_MARGIN ||
+        visionResult.y < EDGE_MARGIN ||
+        visionResult.y > VIEWPORT.height - EDGE_MARGIN;
 
-    if (locatorJson) {
-      const loc = JSON.parse(locatorJson);
-      let locator: Locator | null = null;
-
-      switch (loc.method) {
-        case "getByRole":
-          locator = loc.name
-            ? page.getByRole(loc.role, { name: loc.name })
-            : page.getByRole(loc.role);
-          break;
-        case "getByText":
-          locator = page.getByText(loc.text);
-          break;
-        case "getByPlaceholder":
-          locator = page.getByPlaceholder(loc.placeholder);
-          break;
-        case "getByLabel":
-          locator = page.getByLabel(loc.label);
-          break;
-        case "css":
-          locator = page.locator(loc.selector);
-          break;
-      }
-
-      if (locator) {
-        const count = await locator.count();
-        if (count > 0) {
-          console.log(`[Executor] AI resolved "${description}" → ${locatorJson} (${count} match(es))`);
-          return locator.first();
-        }
-        console.log(`[Executor] AI resolved but found 0 matches for "${description}"`);
+      if (isNearEdge && visionResult.confidence < 0.7) {
+        console.log(
+          `[Executor] Vision coords near edge with low confidence for "${description}", trying fallback`
+        );
+      } else {
+        console.log(
+          `[Executor] Vision resolved "${description}" → (${visionResult.x}, ${visionResult.y}) conf=${visionResult.confidence.toFixed(2)}`
+        );
+        return { x: visionResult.x, y: visionResult.y };
       }
     }
+    if (visionResult) {
+      console.log(
+        `[Executor] Vision low confidence for "${description}" (${visionResult.confidence.toFixed(2)}), falling back to DOM`
+      );
+    }
   } catch (err) {
-    console.log(`[Executor] AI resolution failed for "${description}": ${err instanceof Error ? err.message : err}`);
+    console.log(`[Executor] Vision resolution failed for "${description}": ${err instanceof Error ? err.message : err}`);
   }
 
-  // 2. Fallback: for input-like descriptions, try getByLabel first
+  // 2. Fallback: use Playwright locators to find element and get center
   const isInputLike = /input|field|textbox|email|password|search|username/i.test(description);
+  let locator: Locator | null = null;
+
+  // 2a. For input-like descriptions, try getByLabel first
   if (isInputLike) {
     try {
       const loc = page.getByLabel(strippedDesc);
       const count = await loc.count();
       if (count > 0) {
         console.log(`[Executor] Fallback getByLabel("${strippedDesc}") resolved (${count} match(es))`);
-        return loc.first();
+        locator = loc.first();
       }
-    } catch {}
+    } catch { }
 
-    try {
-      const loc = page.getByPlaceholder(strippedDesc);
-      const count = await loc.count();
-      if (count > 0) {
-        console.log(`[Executor] Fallback getByPlaceholder("${strippedDesc}") resolved (${count} match(es))`);
-        return loc.first();
-      }
-    } catch {}
+    if (!locator) {
+      try {
+        const loc = page.getByPlaceholder(strippedDesc);
+        const count = await loc.count();
+        if (count > 0) {
+          console.log(`[Executor] Fallback getByPlaceholder("${strippedDesc}") resolved (${count} match(es))`);
+          locator = loc.first();
+        }
+      } catch { }
+    }
   }
 
-  // 3. Fallback: try getByRole with stripped description as name
-  try {
-    const roles = isInputLike
-      ? ["textbox", "searchbox"]
-      : ["button", "link", "textbox", "searchbox", "heading"];
-    for (const role of roles) {
-      const loc = page.getByRole(role as any, { name: strippedDesc });
-      const count = await loc.count();
-      if (count > 0) {
-        console.log(`[Executor] Fallback getByRole(${role}, { name: "${strippedDesc}" }) resolved (${count} match(es))`);
-        return loc.first();
+  // 2b. Try getByRole with stripped description as name
+  if (!locator) {
+    try {
+      const roles = isInputLike
+        ? ["textbox", "searchbox"]
+        : ["button", "link", "textbox", "searchbox", "heading"];
+      for (const role of roles) {
+        const loc = page.getByRole(role as "button" | "link" | "textbox" | "searchbox" | "heading", { name: strippedDesc });
+        const count = await loc.count();
+        if (count > 0) {
+          console.log(`[Executor] Fallback getByRole(${role}, { name: "${strippedDesc}" }) resolved (${count} match(es))`);
+          locator = loc.first();
+          break;
+        }
       }
-    }
-  } catch {}
+    } catch { }
+  }
 
-  // 4. Fallback: getByLabel (for non-input descriptions)
-  if (!isInputLike) {
+  // 2c. getByLabel (for non-input descriptions)
+  if (!locator && !isInputLike) {
     try {
       const loc = page.getByLabel(strippedDesc);
       const count = await loc.count();
       if (count > 0) {
         console.log(`[Executor] Fallback getByLabel("${strippedDesc}") resolved (${count} match(es))`);
-        return loc.first();
+        locator = loc.first();
       }
-    } catch {}
+    } catch { }
   }
 
-  // 5. Fallback: getByText with exact match
-  try {
-    for (const text of [description, strippedDesc]) {
-      const fallback = page.getByText(text, { exact: true });
-      const count = await fallback.count();
-      if (count > 0) {
-        console.log(`[Executor] Fallback getByText(exact) resolved "${text}" (${count} match(es))`);
-        return fallback.first();
+  // 2d. getByText with exact match
+  if (!locator) {
+    try {
+      for (const text of [description, strippedDesc]) {
+        const fallback = page.getByText(text, { exact: true });
+        const count = await fallback.count();
+        if (count > 0) {
+          console.log(`[Executor] Fallback getByText(exact) resolved "${text}" (${count} match(es))`);
+          locator = fallback.first();
+          break;
+        }
       }
-    }
-  } catch {}
+    } catch { }
+  }
 
-  // 6. Fallback: getByText with partial match
-  try {
-    for (const text of [description, strippedDesc]) {
-      const fallback = page.getByText(text);
-      const count = await fallback.count();
-      if (count > 0) {
-        console.log(`[Executor] Fallback getByText(partial) resolved "${text}" (${count} match(es))`);
-        return fallback.first();
+  // 2e. getByText with partial match
+  if (!locator) {
+    try {
+      for (const text of [description, strippedDesc]) {
+        const fallback = page.getByText(text);
+        const count = await fallback.count();
+        if (count > 0) {
+          console.log(`[Executor] Fallback getByText(partial) resolved "${text}" (${count} match(es))`);
+          locator = fallback.first();
+          break;
+        }
       }
+    } catch { }
+  }
+
+  // Convert locator to coordinates
+  if (locator) {
+    const center = await getLocatorCenter(locator);
+    if (center) {
+      console.log(`[Executor] DOM fallback resolved "${description}" → (${center.x}, ${center.y})`);
+      return center;
     }
-  } catch {}
+  }
 
   return null;
 }
@@ -203,10 +240,11 @@ interface CursorWaypoint {
 // their positions, and builds the full cursor waypoint timeline.
 async function scoutPass(
   steps: StepInstruction[],
-  onProgress?: (step: number, total: number) => void
+  onProgress?: (step: number, total: number) => void,
+  auth?: AuthOptions
 ): Promise<CursorWaypoint[]> {
   const browser = await chromium.launch({ headless: true });
-  const context = await browser.newContext({ viewport: VIEWPORT });
+  const context = await makeContext(browser, auth);
   const page = await context.newPage();
 
   const waypoints: CursorWaypoint[] = [];
@@ -214,19 +252,27 @@ async function scoutPass(
   let currentX = VIEWPORT.width / 2;
   let currentY = VIEWPORT.height / 2;
 
-  // Cache for resolved locators per page
-  const locatorCache = new Map<string, Locator | null>();
+  // Cache for resolved coordinates per page
+  const coordCache = new Map<string, { x: number; y: number } | null>();
 
   async function preResolve(fromIndex: number): Promise<void> {
-    const upcoming = steps.slice(fromIndex).filter(
-      (s) => s.action === "click" || s.action === "type"
-    );
+    // Only pre-resolve click/type/hover steps BEFORE the next scrollTo/navigate.
+    // Elements after a scroll won't be visible yet, so resolving them is wasteful.
+    const upcoming: StepInstruction[] = [];
+    for (let j = fromIndex; j < steps.length; j++) {
+      const s = steps[j];
+      if (s.action === "scrollTo" || s.action === "navigate" || s.action === "scroll") break;
+      if (s.action === "click" || s.action === "type") {
+        upcoming.push(s);
+        if (upcoming.length >= 3) break;
+      }
+    }
     for (const step of upcoming) {
       const target = step.description || step.selector;
-      if (!target || locatorCache.has(target)) continue;
+      if (!target || coordCache.has(target)) continue;
       console.log(`[Scout] Pre-resolving: ${target}`);
-      const locator = await resolveElement(page, target);
-      locatorCache.set(target, locator);
+      const coord = await resolveElement(page, target);
+      coordCache.set(target, coord);
     }
   }
 
@@ -238,7 +284,7 @@ async function scoutPass(
       switch (step.action) {
         case "navigate": {
           if (!step.url) break;
-          console.log(`[Scout] Step ${i+1}/${steps.length}: navigate → ${step.url}`);
+          console.log(`[Scout] Step ${i + 1}/${steps.length}: navigate → ${step.url}`);
           try {
             await page.goto(step.url, { waitUntil: "domcontentloaded", timeout: 30000 });
           } catch {
@@ -254,7 +300,7 @@ async function scoutPass(
             label: `navigate: ${step.url}`,
             type: "navigate",
           });
-          locatorCache.clear();
+          coordCache.clear();
           await preResolve(i + 1);
           break;
         }
@@ -262,33 +308,30 @@ async function scoutPass(
         case "click": {
           const target = step.description || step.selector;
           if (!target) break;
-          console.log(`[Scout] Step ${i+1}/${steps.length}: click → ${target}`);
-          let locator = locatorCache.get(target) ?? await resolveElement(page, target);
-          if (!locatorCache.has(target)) locatorCache.set(target, locator);
+          console.log(`[Scout] Step ${i + 1}/${steps.length}: click → ${target}`);
+          const coord = coordCache.get(target) ?? await resolveElement(page, target);
+          if (!coordCache.has(target)) coordCache.set(target, coord);
 
-          if (locator) {
-            const center = await getLocatorCenter(locator);
-            if (center) {
-              waypoints.push({
-                x: center.x, y: center.y,
-                timestamp: Date.now() - startTime,
-                label: step.label || `click: ${target}`,
-                type: "click",
-              });
-              currentX = center.x;
-              currentY = center.y;
-            }
+          if (coord) {
+            waypoints.push({
+              x: coord.x, y: coord.y,
+              timestamp: Date.now() - startTime,
+              label: step.label || `click: ${target}`,
+              type: "click",
+            });
+            currentX = coord.x;
+            currentY = coord.y;
 
             // Actually click to advance the page state
             try {
               const urlBefore = page.url();
-              await locator.click({ timeout: 3000 });
+              await page.mouse.click(coord.x, coord.y);
               await page.waitForTimeout(500);
               // Only clear cache + re-resolve if the page actually navigated
               const urlAfter = page.url();
               if (urlBefore !== urlAfter) {
                 console.log(`[Scout] Page navigated: ${urlBefore} → ${urlAfter}`);
-                locatorCache.clear();
+                coordCache.clear();
                 await preResolve(i + 1);
               }
             } catch {
@@ -319,32 +362,85 @@ async function scoutPass(
           break;
         }
 
+        case "scrollTo": {
+          const target = step.description || step.label || "";
+          if (!target) break;
+          console.log(`[Scout] Step ${i + 1}/${steps.length}: scrollTo → "${target}"`);
+
+          const MAX_SCROLL_ATTEMPTS = 30;
+          const SCROLL_INCREMENT = 300;
+          let totalScrolled = 0;
+          let found = false;
+
+          for (let attempt = 0; attempt < MAX_SCROLL_ATTEMPTS; attempt++) {
+            // Check if target element is visible in viewport (lightweight DOM check)
+            const visible = await checkElementVisible(page, target);
+            if (visible) {
+              found = true;
+              break;
+            }
+
+            // Check if we've reached the bottom of the page
+            const atBottom = await page.evaluate(() =>
+              window.scrollY + window.innerHeight >= document.body.scrollHeight - 10
+            );
+            if (atBottom) {
+              console.log(`[Scout] scrollTo: reached page bottom without finding "${target}"`);
+              break;
+            }
+
+            // Scroll down incrementally
+            await page.mouse.wheel(0, SCROLL_INCREMENT);
+            await page.waitForTimeout(300);
+            totalScrolled += SCROLL_INCREMENT;
+          }
+
+          if (found) {
+            console.log(`[Scout] scrollTo: found "${target}" after scrolling ${totalScrolled}px`);
+          } else {
+            console.warn(`[Scout] scrollTo: could not find "${target}" after ${totalScrolled}px, continuing anyway`);
+          }
+
+          // Small settle pause
+          await page.waitForTimeout(500);
+
+          waypoints.push({
+            x: VIEWPORT.width / 2, y: VIEWPORT.height / 2,
+            timestamp: Date.now() - startTime,
+            label: step.label || `scrollTo: ${target}`,
+            type: "scroll",
+          });
+
+          // Clear coord cache since page content changed after scroll
+          coordCache.clear();
+          await preResolve(i + 1);
+          break;
+        }
+
         case "type": {
           const target = step.description || step.selector;
           if (!target) break;
-          console.log(`[Scout] Step ${i+1}/${steps.length}: type → ${target}`);
-          let locator = locatorCache.get(target) ?? await resolveElement(page, target);
-          if (!locatorCache.has(target)) locatorCache.set(target, locator);
+          console.log(`[Scout] Step ${i + 1}/${steps.length}: type → ${target}`);
+          const coord = coordCache.get(target) ?? await resolveElement(page, target);
+          if (!coordCache.has(target)) coordCache.set(target, coord);
 
-          if (locator) {
-            const center = await getLocatorCenter(locator);
-            if (center) {
-              const typingDuration = step.value ? step.value.length * 50 : 0;
-              waypoints.push({
-                x: center.x, y: center.y,
-                timestamp: Date.now() - startTime,
-                label: step.label || `type into: ${target}`,
-                type: "type",
-                typingDuration,
-              });
-              currentX = center.x;
-              currentY = center.y;
-            }
+          if (coord) {
+            const typingDuration = step.value ? step.value.length * 50 : 0;
+            waypoints.push({
+              x: coord.x, y: coord.y,
+              timestamp: Date.now() - startTime,
+              label: step.label || `type into: ${target}`,
+              type: "type",
+              typingDuration,
+            });
+            currentX = coord.x;
+            currentY = coord.y;
 
             // Actually type to advance the page state
             try {
-              await locator.click({ timeout: 3000 });
-              await locator.fill("");
+              await page.mouse.click(coord.x, coord.y);
+              await page.keyboard.press("Control+a");
+              await page.keyboard.press("Backspace");
               if (step.value) {
                 await page.keyboard.type(step.value, { delay: 50 });
               }
@@ -391,14 +487,15 @@ async function scoutPass(
 async function recordingPass(
   steps: StepInstruction[],
   waypoints: CursorWaypoint[],
-  jobDir: string
-): Promise<{ videoPath: string; duration: number; retimedWaypoints: CursorWaypoint[] }> {
+  jobDir: string,
+  auth?: AuthOptions
+): Promise<{ videoPath: string; duration: number; retimedWaypoints: CursorWaypoint[]; activitySegments: ActivitySegment[] }> {
   const videoPath = path.join(jobDir, "raw.webm");
 
   const browser = await chromium.launch({ headless: true });
-  const context = await browser.newContext({
-    recordVideo: { dir: jobDir, size: VIEWPORT },
-    viewport: VIEWPORT,
+  const context = await makeContext(browser, auth, {
+    dir: jobDir,
+    size: VIEWPORT,
   });
   const page = await context.newPage();
 
@@ -418,6 +515,7 @@ async function recordingPass(
   const startTime = Date.now();
   let waypointIdx = 0;
   const retimedWaypoints: CursorWaypoint[] = [];
+  const activitySegments: ActivitySegment[] = [];
 
   // Helper: consume next waypoint and re-timestamp it to recording timeline
   function consumeWaypoint(): CursorWaypoint | undefined {
@@ -434,6 +532,25 @@ async function recordingPass(
     return undefined;
   }
 
+  // Helper: verify coordinate with a strict 5s timeout to prevent stalling
+  async function timedVerify(
+    target: string,
+    coord: { x: number; y: number }
+  ): Promise<{ matches: boolean; newCoord?: { x: number; y: number } }> {
+    try {
+      const result = await Promise.race([
+        verifyCoordinate(page, target, coord),
+        new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error("verify timeout")), 5000)
+        ),
+      ]);
+      return result;
+    } catch {
+      console.warn(`[Recording] Verification timed out for "${target}", using cached coord`);
+      return { matches: true };
+    }
+  }
+
   try {
     for (let i = 0; i < steps.length; i++) {
       const step = steps[i];
@@ -441,6 +558,7 @@ async function recordingPass(
       switch (step.action) {
         case "navigate": {
           if (!step.url) break;
+          const navStart = Date.now() - startTime;
           await page.goto(step.url, { waitUntil: "domcontentloaded", timeout: 30000 });
           try {
             await page.waitForLoadState("networkidle", { timeout: 10000 });
@@ -449,6 +567,7 @@ async function recordingPass(
           }
           await page.waitForTimeout(1000);
           consumeWaypoint();
+          activitySegments.push({ startMs: navStart, endMs: Date.now() - startTime, label: `navigate: ${step.url}` });
           break;
         }
 
@@ -457,12 +576,35 @@ async function recordingPass(
           if (!target) break;
           const wp = consumeWaypoint();
           if (wp) {
+            // Verify cached coordinate still matches the expected element
+            let clickX = wp.x;
+            let clickY = wp.y;
+            const verify = await timedVerify(target, { x: wp.x, y: wp.y });
+            if (!verify.matches) {
+              if (verify.newCoord) {
+                clickX = verify.newCoord.x;
+                clickY = verify.newCoord.y;
+                console.log(`[Recording] Coord drift detected for "${target}", re-resolved to (${clickX}, ${clickY})`);
+                // Update the retimed waypoint so cursor + zoom follow the corrected position
+                const lastRetimed = retimedWaypoints[retimedWaypoints.length - 1];
+                if (lastRetimed) {
+                  lastRetimed.x = clickX;
+                  lastRetimed.y = clickY;
+                }
+              } else {
+                console.warn(`[Recording] Verify failed and re-resolve failed for "${target}", clicking cached coord anyway`);
+              }
+            }
+
+            // ── ACTIVITY START: cursor movement + click ──
+            const clickActivityStart = Date.now() - startTime;
+
             // Move cursor to target position
-            await page.mouse.move(wp.x, wp.y, { steps: 20 });
+            await page.mouse.move(clickX, clickY, { steps: 20 });
             await page.waitForTimeout(200);
-            // Click at the pre-computed position
+            // Click at the (possibly corrected) position
             const urlBefore = page.url();
-            await page.mouse.click(wp.x, wp.y);
+            await page.mouse.click(clickX, clickY);
             // If page navigated, wait for it to fully load
             const urlAfter = page.url();
             if (urlBefore !== urlAfter) {
@@ -479,6 +621,9 @@ async function recordingPass(
             }
             // 1s pause after click action completes
             await page.waitForTimeout(1000);
+
+            // ── ACTIVITY END ──
+            activitySegments.push({ startMs: clickActivityStart, endMs: Date.now() - startTime, label: `click: ${target}` });
           } else {
             console.warn(`[Recording] No waypoint for click: ${target}, skipping`);
           }
@@ -487,6 +632,7 @@ async function recordingPass(
 
         case "scroll": {
           const pixels = step.pixels || 500;
+          const scrollActivityStart = Date.now() - startTime;
           const scrollSteps = 5;
           const scrollPerStep = pixels / scrollSteps;
           for (let s = 0; s < scrollSteps; s++) {
@@ -495,19 +641,80 @@ async function recordingPass(
           }
           await page.waitForTimeout(400);
           consumeWaypoint();
+          activitySegments.push({ startMs: scrollActivityStart, endMs: Date.now() - startTime, label: `scroll: ${pixels}px` });
+          break;
+        }
+
+        case "scrollTo": {
+          const scrollToTarget = step.description || step.label || "";
+          if (!scrollToTarget) break;
+          console.log(`[Recording] scrollTo → "${scrollToTarget}"`);
+          const scrollToStart = Date.now() - startTime;
+
+          const MAX_SCROLL_ATTEMPTS = 30;
+          const SCROLL_INCREMENT = 300;
+          let totalScrolled = 0;
+
+          for (let attempt = 0; attempt < MAX_SCROLL_ATTEMPTS; attempt++) {
+            const visible = await checkElementVisible(page, scrollToTarget);
+            if (visible) {
+              console.log(`[Recording] scrollTo: found "${scrollToTarget}" after ${totalScrolled}px`);
+              break;
+            }
+
+            const atBottom = await page.evaluate(() =>
+              window.scrollY + window.innerHeight >= document.body.scrollHeight - 10
+            );
+            if (atBottom) break;
+
+            // Smooth incremental scroll for the recording
+            const microSteps = 3;
+            const microScroll = SCROLL_INCREMENT / microSteps;
+            for (let s = 0; s < microSteps; s++) {
+              await page.mouse.wheel(0, microScroll);
+              await page.waitForTimeout(100);
+            }
+            totalScrolled += SCROLL_INCREMENT;
+          }
+
+          await page.waitForTimeout(500);
+          consumeWaypoint();
+          activitySegments.push({ startMs: scrollToStart, endMs: Date.now() - startTime, label: `scrollTo: ${scrollToTarget}` });
           break;
         }
 
         case "type": {
-          const target = step.description || step.selector;
-          if (!target) break;
-          const wp = consumeWaypoint();
-          if (wp) {
+          const typeTarget = step.description || step.selector;
+          if (!typeTarget) break;
+          const typeWp = consumeWaypoint();
+          if (typeWp) {
+            // Verify cached coordinate still matches the expected element
+            let typeClickX = typeWp.x;
+            let typeClickY = typeWp.y;
+            const typeVerify = await timedVerify(typeTarget, { x: typeWp.x, y: typeWp.y });
+            if (!typeVerify.matches) {
+              if (typeVerify.newCoord) {
+                typeClickX = typeVerify.newCoord.x;
+                typeClickY = typeVerify.newCoord.y;
+                console.log(`[Recording] Coord drift detected for "${typeTarget}", re-resolved to (${typeClickX}, ${typeClickY})`);
+                const lastRetimed = retimedWaypoints[retimedWaypoints.length - 1];
+                if (lastRetimed) {
+                  lastRetimed.x = typeClickX;
+                  lastRetimed.y = typeClickY;
+                }
+              } else {
+                console.warn(`[Recording] Verify failed and re-resolve failed for "${typeTarget}", clicking cached coord anyway`);
+              }
+            }
+
+            // ── ACTIVITY START: cursor move + focus + type ──
+            const typeActivityStart = Date.now() - startTime;
+
             // Move cursor to input position
-            await page.mouse.move(wp.x, wp.y, { steps: 20 });
+            await page.mouse.move(typeClickX, typeClickY, { steps: 20 });
             await page.waitForTimeout(150);
             // Click to focus the input
-            await page.mouse.click(wp.x, wp.y);
+            await page.mouse.click(typeClickX, typeClickY);
             await page.waitForTimeout(100);
             // Clear and type using keyboard (no locator needed)
             await page.keyboard.press("Control+a");
@@ -515,10 +722,13 @@ async function recordingPass(
             if (step.value) {
               await page.keyboard.type(step.value, { delay: 50 });
             }
+            await page.waitForTimeout(300);
+            // 1s pause after type action completes
+            await page.waitForTimeout(1000);
+
+            // ── ACTIVITY END ──
+            activitySegments.push({ startMs: typeActivityStart, endMs: Date.now() - startTime, label: `type: ${typeTarget}` });
           }
-          await page.waitForTimeout(300);
-          // 1s pause after type action completes
-          await page.waitForTimeout(1000);
           break;
         }
 
@@ -550,10 +760,10 @@ async function recordingPass(
       fs.renameSync(path.join(jobDir, webmFile), videoPath);
     }
 
-    return { videoPath, duration: Date.now() - startTime, retimedWaypoints };
+    return { videoPath, duration: Date.now() - startTime, retimedWaypoints, activitySegments };
   } catch (err) {
-    await context.close().catch(() => {});
-    await browser.close().catch(() => {});
+    await context.close().catch(() => { });
+    await browser.close().catch(() => { });
     throw err;
   }
 }
@@ -562,8 +772,12 @@ async function recordingPass(
 export async function executeFlow(
   jobId: string,
   steps: StepInstruction[],
-  onProgress?: (step: number, total: number) => void
+  onProgress?: (step: number, total: number) => void,
+  auth?: AuthOptions
 ): Promise<ExecutionResult> {
+  // Set up cost tracking for this job
+  setJobIdForCostTracking(jobId);
+
   const jobDir = path.join(VIDEOS_DIR, jobId);
   fs.mkdirSync(jobDir, { recursive: true });
 
@@ -572,17 +786,17 @@ export async function executeFlow(
 
   // Pass 1: Scout — resolve all elements, build cursor path
   console.log(`[Executor] === Scout pass ===`);
-  const scoutPromise = scoutPass(steps, onProgress);
+  const scoutPromise = scoutPass(steps, onProgress, auth);
   const scoutTimeout = new Promise<CursorWaypoint[]>((_, reject) =>
-    setTimeout(() => reject(new Error("Scout pass timed out after 120s")), 120000)
+    setTimeout(() => reject(new Error("Scout pass timed out after 180s")), 180000)
   );
   const waypoints = await Promise.race([scoutPromise, scoutTimeout]);
   console.log(`[Executor] Scout complete: ${waypoints.length} waypoints`);
 
   // Pass 2: Recording — fast replay with video capture
   console.log(`[Executor] === Recording pass ===`);
-  const { duration, retimedWaypoints } = await recordingPass(steps, waypoints, jobDir);
-  console.log(`[Executor] Recording complete: ${duration}ms`);
+  const { duration, retimedWaypoints, activitySegments } = await recordingPass(steps, waypoints, jobDir, auth);
+  console.log(`[Executor] Recording complete: ${duration}ms, ${activitySegments.length} activity segments`);
 
   // Build event log from re-timed waypoints (Remotion uses these for cursor + zoom)
   const events: ClickEvent[] = retimedWaypoints.map((wp) => ({
@@ -599,6 +813,7 @@ export async function executeFlow(
     duration,
     viewport: VIEWPORT,
     url: steps.find((s) => s.action === "navigate")?.url || "",
+    activitySegments,
   };
   fs.writeFileSync(eventsPath, JSON.stringify(eventLog, null, 2));
 

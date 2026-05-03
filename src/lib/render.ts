@@ -4,8 +4,34 @@ import ffmpeg from "fluent-ffmpeg";
 import path from "path";
 import fs from "fs";
 import { EventLog } from "@/remotion/types";
+import { trimDeadTime } from "@/lib/trim";
 
 const VIDEOS_DIR = path.join(process.cwd(), "videos");
+
+// ─── Bundle cache ──────────────────────────────────────────────────
+// bundle() takes 15-25s. Cache it across renders within the same
+// server process. Server restart picks up code changes.
+let cachedBundleLocation: string | null = null;
+let cachedBundlePromise: Promise<string> | null = null;
+
+async function getBundle(): Promise<string> {
+  if (cachedBundleLocation) return cachedBundleLocation;
+  if (cachedBundlePromise) return cachedBundlePromise;
+  cachedBundlePromise = bundle({
+    entryPoint: path.resolve(process.cwd(), "src", "remotion", "index.tsx"),
+    publicDir: path.resolve(process.cwd(), "public"),
+  }).then((loc) => {
+    // Remotion's serveUrl expects the raw filesystem path to the bundle directory.
+    // It will serve it via a local HTTP server internally.
+    cachedBundleLocation = loc;
+    console.log(`[Render] Bundle cached at: ${loc}`);
+    return loc;
+  }).catch((err) => {
+    cachedBundlePromise = null;
+    throw new Error(`[Render] Bundle failed: ${err instanceof Error ? err.message : err}`);
+  });
+  return cachedBundlePromise;
+}
 
 /**
  * Convert Playwright's webm recording to mp4 with proper metadata.
@@ -34,70 +60,81 @@ export async function renderCinematicVideo(
   const jobDir = path.join(VIDEOS_DIR, jobId);
   const outputPath = path.join(jobDir, "rendered.mp4");
 
-  // Convert webm to mp4 first (Playwright webm has broken metadata for Remotion)
+  // Step 1: Convert webm to mp4 (Playwright webm has broken metadata for Remotion)
   const mp4Path = path.join(jobDir, "recording.mp4");
+  if (!fs.existsSync(rawVideoPath)) {
+    throw new Error(`[Render] Raw video not found at: ${rawVideoPath}`);
+  }
   console.log(`[Render] Converting webm to mp4: ${rawVideoPath} → ${mp4Path}`);
   await convertWebmToMp4(rawVideoPath, mp4Path);
 
-  // Copy mp4 video to public dir so Remotion can access it via staticFile
+  // Step 2: Trim dead time (LLM thinking pauses, page load waits)
+  console.log(`[Render] Trimming dead time...`);
+  const { trimmedVideoPath, trimmedEventLog } = await trimDeadTime(jobDir, eventLog);
+
+  // Use trimmed versions for the rest of the pipeline
+  const videoForRender = trimmedVideoPath;
+  const eventsForRender = trimmedEventLog;
+
+  // Copy the video to public dir so Remotion can access it via staticFile
   const publicDir = path.join(process.cwd(), "public", "jobs", jobId);
   fs.mkdirSync(publicDir, { recursive: true });
   const publicVideoPath = path.join(publicDir, "recording.mp4");
-  fs.copyFileSync(mp4Path, publicVideoPath);
+  fs.copyFileSync(videoForRender, publicVideoPath);
 
-  // Write event log to public dir for Remotion
+  // Write trimmed event log to public dir for Remotion
   const publicEventsPath = path.join(publicDir, "events.json");
-  fs.writeFileSync(publicEventsPath, JSON.stringify(eventLog, null, 2));
+  fs.writeFileSync(publicEventsPath, JSON.stringify(eventsForRender, null, 2));
 
-  // Bundle the Remotion project
-  const entryPoint = path.join(
-    process.cwd(),
-    "src",
-    "remotion",
-    "index.tsx"
-  );
-
+  // Bundle the Remotion project (cached across renders)
   console.log(`[Render] Bundling Remotion project...`);
-  const bundleLocation = await bundle({
-    entryPoint,
-    publicDir: path.join(process.cwd(), "public"),
-  });
+  const bundleLocation = await getBundle();
 
   // Select the composition
   const composition = await selectComposition({
     serveUrl: bundleLocation,
     id: "DemoVideo",
+    timeoutInMilliseconds: 120000,
     inputProps: {
-      eventLog,
+      eventLog: eventsForRender,
       videoSrc: `jobs/${jobId}/recording.mp4`,
-      windowTitle: eventLog.url,
+      windowTitle: eventsForRender.url,
     },
   });
 
-  // Calculate duration from event log
+  // Calculate duration from trimmed event log
   const fps = 30;
   const durationInFrames = Math.ceil(
-    (eventLog.duration / 1000) * fps
+    (eventsForRender.duration / 1000) * fps
   );
   composition.durationInFrames = Math.max(durationInFrames, 90); // At least 3 seconds
 
   // Render
   console.log(`[Render] Rendering ${composition.durationInFrames} frames at ${fps}fps...`);
+  let lastLoggedPercent = -1;
   await renderMedia({
     composition,
     serveUrl: bundleLocation,
     codec: "h264",
     outputLocation: outputPath,
     crf: 18,
+    muted: true, // No audio — skip audio preprocessing (fixes Windows temp dir crash)
+    timeoutInMilliseconds: 120000,
     inputProps: {
-      eventLog,
+      eventLog: eventsForRender,
       videoSrc: `jobs/${jobId}/recording.mp4`,
-      windowTitle: eventLog.url,
+      windowTitle: eventsForRender.url,
     },
     onProgress: ({ progress }) => {
-      console.log(`[Render] Progress: ${(progress * 100).toFixed(1)}%`);
+      const pct = Math.floor(progress * 100);
+      if (pct >= lastLoggedPercent + 5) {
+        lastLoggedPercent = pct;
+        console.log(`[Render] Progress: ${pct}%`);
+      }
     },
   });
 
+  console.log(`[Render] Complete: ${outputPath}`);
   return outputPath;
 }
+

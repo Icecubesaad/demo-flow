@@ -21,25 +21,32 @@ const CURSOR_SVG = `data:image/svg+xml,${encodeURIComponent(`
 </svg>
 `)}`;
 
-export const CursorOverlay: React.FC<CursorOverlayProps> = ({
-  events,
-  durationMs,
-  viewportWidth,
-  viewportHeight,
-  recordingWidth,
-  recordingHeight,
-}) => {
-  const frame = useCurrentFrame();
-  const fps = 30;
-  const currentMs = (frame / fps) * 1000;
+// ─── Pure helper (callable with explicit currentMs) ────────────────
 
+export interface CursorRenderState {
+  x: number;
+  y: number;
+  visible: boolean;
+  clickScale: number;
+}
+
+export function computeCursorRender(
+  currentMs: number,
+  events: ClickEvent[],
+  viewportWidth: number,
+  viewportHeight: number,
+  recordingWidth: number,
+  recordingHeight: number
+): CursorRenderState {
   const cursor = computeCursorState(
     currentMs, events, viewportWidth, viewportHeight, recordingWidth, recordingHeight
   );
 
-  if (!cursor.visible) return null;
+  if (!cursor.visible) {
+    return { x: 0, y: 0, visible: false, clickScale: 1 };
+  }
 
-  // Click bounce effect — find the last click/type event that just happened
+  // Click bounce effect
   const clickEvents = events.filter(e => e.type === "click" || e.type === "type");
   let clickScale = 1.0;
   for (let i = clickEvents.length - 1; i >= 0; i--) {
@@ -61,8 +68,31 @@ export const CursorOverlay: React.FC<CursorOverlayProps> = ({
       }
       break;
     }
-    if (clickTime <= currentMs) break; // no more recent clicks
+    if (clickTime <= currentMs) break;
   }
+
+  return { x: cursor.x, y: cursor.y, visible: true, clickScale };
+}
+
+// ─── React component ───────────────────────────────────────────────
+
+export const CursorOverlay: React.FC<CursorOverlayProps> = ({
+  events,
+  durationMs,
+  viewportWidth,
+  viewportHeight,
+  recordingWidth,
+  recordingHeight,
+}) => {
+  const frame = useCurrentFrame();
+  const fps = 30;
+  const currentMs = (frame / fps) * 1000;
+
+  const { x, y, visible, clickScale } = computeCursorRender(
+    currentMs, events, viewportWidth, viewportHeight, recordingWidth, recordingHeight
+  );
+
+  if (!visible) return null;
 
   return (
     <div
@@ -81,8 +111,8 @@ export const CursorOverlay: React.FC<CursorOverlayProps> = ({
         alt="cursor"
         style={{
           position: "absolute",
-          left: cursor.x - 4,
-          top: cursor.y - 4,
+          left: x - 4,
+          top: y - 4,
           width: 24,
           height: 24,
           transform: `scale(${clickScale})`,

@@ -7,6 +7,16 @@ export interface ClickEvent {
   typingDuration?: number; // ms the typing takes (for zoom to stay during typing)
 }
 
+/**
+ * Represents a visible activity window during recording.
+ * The trimmer will keep these segments and only cut the dead gaps between them.
+ */
+export interface ActivitySegment {
+  startMs: number; // ms from start of recording
+  endMs: number;   // ms from start of recording
+  label: string;   // human-readable label for debugging
+}
+
 export interface EventLog {
   events: ClickEvent[];
   duration: number;
@@ -15,6 +25,7 @@ export interface EventLog {
     height: number;
   };
   url: string;
+  activitySegments?: ActivitySegment[]; // recorded activity windows for dead-time trimming
 }
 
 export interface ZoomKeyframe {
@@ -25,7 +36,7 @@ export interface ZoomKeyframe {
   easing: "in" | "out" | "in-out";
 }
 
-export type StepAction = "navigate" | "click" | "scroll" | "type" | "wait" | "screenshot";
+export type StepAction = "navigate" | "click" | "scroll" | "scrollTo" | "type" | "wait" | "screenshot";
 
 export interface StepInstruction {
   action: StepAction;

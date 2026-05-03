@@ -1,47 +1,96 @@
 import OpenAI from "openai";
-import { StepInstruction } from "@/remotion/types";
+import { StepInstruction, StepAction } from "@/remotion/types";
+import { trackOpenAICall } from "@/lib/cost-tracker";
+
+// ─── Action alias map ──────────────────────────────────────────────
+// LLMs sometimes invent action names. This normalizes ANY reasonable
+// alias to our canonical StepAction names so we never drop a step.
+const ACTION_ALIASES: Record<string, StepAction> = {
+  // Canonical
+  navigate: "navigate", click: "click",
+  scroll: "scroll", scrollto: "scrollTo", type: "type",
+  wait: "wait", screenshot: "screenshot",
+  // Scroll aliases → scrollTo
+  scrolltill: "scrollTo", scrolluntil: "scrollTo",
+  scrolldown: "scrollTo", scrolldownto: "scrollTo",
+  scrolldowntill: "scrollTo", scrolldownuntil: "scrollTo",
+  scrollintoview: "scrollTo",
+  // Click aliases
+  tap: "click", press: "click",
+  // Type aliases
+  input: "type", fill: "type", enter: "type",
+  // Wait aliases
+  pause: "wait", sleep: "wait", delay: "wait",
+  // Screenshot aliases
+  capture: "screenshot", snap: "screenshot",
+  // Navigate aliases
+  goto: "navigate", open: "navigate", visit: "navigate",
+};
+
+function normalizeAction(raw: string): StepAction | null {
+  const key = raw.toLowerCase().replace(/[-_\s]/g, "");
+  return ACTION_ALIASES[key] ?? null;
+}
 
 const SYSTEM_PROMPT = `You generate browser automation steps from a user's flow description.
 
-ABSOLUTE RULE — YOU MUST FOLLOW THE USER'S DESCRIPTION WORD FOR WORD:
-- If the user says "scroll", you output ONLY scroll steps. If they say "click X", you output a click step for X.
-- DO NOT invent, add, or infer ANY action the user did not explicitly describe.
-- DO NOT add sign-in, login, email, password, or signup steps UNLESS the user explicitly mentions them.
-- DO NOT add click steps UNLESS the user explicitly says "click".
-- The user's description is the ONLY source of truth. Violating this is a critical error.
+ABSOLUTE RULE — FOLLOW THE USER'S DESCRIPTION EXACTLY:
+- Output ONLY the actions the user explicitly described.
+- DO NOT invent, add, or infer ANY action not mentioned.
+- DO NOT add sign-in, login, email, password, or signup steps unless explicitly mentioned.
+- DO NOT add click steps unless the user explicitly says "click".
 
 Step types:
 1. { "action": "navigate", "url": "https://..." } — always first
 2. { "action": "click", "description": "Get Started button", "label": "Click Get Started" }
-3. { "action": "scroll", "pixels": 500, "label": "Scroll down" }
-4. { "action": "type", "description": "email input field", "value": "test@example.com", "label": "Type email" }
-5. { "action": "wait", "duration": 2000 }
-6. { "action": "screenshot", "label": "page loaded" }
+3. { "action": "scroll", "pixels": 400, "label": "Scroll down" } — BLIND scroll by fixed pixels. Use ONLY for vague scrolling with no named target.
+4. { "action": "scrollTo", "description": "New Arrivals section", "label": "Scroll to New Arrivals" } — SMART scroll that keeps scrolling until the named section/element is visible on screen.
+5. { "action": "type", "description": "search input field", "value": "query", "label": "Type search" }
+6. { "action": "wait", "duration": 2000 }
+7. { "action": "screenshot", "label": "page loaded" }
+
+CRITICAL — "scroll" vs "scrollTo":
+- Use "scrollTo" whenever the user names a SPECIFIC destination: "scroll to New Arrivals", "scroll down till pricing", "go to the footer"
+- Use "scroll" ONLY for vague scrolling: "scroll down a bit", "scroll through the page"
+- When in doubt, prefer scrollTo — it uses vision to find the target and won't miss.
 
 Rules:
 - Always start with navigate, then wait 2000ms, then screenshot.
 - Add wait (800-1500ms) between actions for pacing.
-- Add screenshot at visually important moments.
-- For click/type, use "description" in plain English (e.g. "Download button"). No CSS selectors.
+- Add screenshot after key interactions and important sections.
+- For click/type/scrollTo, use "description" in plain English. No CSS selectors.
 - End with a screenshot step.
 - Output ONLY the JSON array. No markdown fences. No explanation.
 
-Example — user says "scroll through hero, scroll to Features, scroll to How it Works":
+Example — "scroll down till New Arrivals, click first product":
+[
+  { "action": "navigate", "url": "https://example.com" },
+  { "action": "wait", "duration": 2000 },
+  { "action": "screenshot", "label": "homepage loaded" },
+  { "action": "scrollTo", "description": "New Arrivals", "label": "Scroll to New Arrivals" },
+  { "action": "wait", "duration": 1000 },
+  { "action": "screenshot", "label": "New Arrivals section" },
+  { "action": "click", "description": "first product card in New Arrivals", "label": "Click first product" },
+  { "action": "wait", "duration": 1000 },
+  { "action": "screenshot", "label": "Product page" }
+]
+
+Example — "scroll through hero, scroll to Features, scroll to How it Works":
 [
   { "action": "navigate", "url": "https://example.com" },
   { "action": "wait", "duration": 2000 },
   { "action": "screenshot", "label": "homepage loaded" },
   { "action": "scroll", "pixels": 600, "label": "Scroll through hero" },
   { "action": "wait", "duration": 1000 },
-  { "action": "scroll", "pixels": 500, "label": "Scroll to Features" },
+  { "action": "scrollTo", "description": "Features", "label": "Scroll to Features" },
   { "action": "wait", "duration": 1000 },
   { "action": "screenshot", "label": "Features section" },
-  { "action": "scroll", "pixels": 500, "label": "Scroll to How it Works" },
+  { "action": "scrollTo", "description": "How it Works", "label": "Scroll to How it Works" },
   { "action": "wait", "duration": 1000 },
   { "action": "screenshot", "label": "How it Works section" }
 ]`;
 
-// Model fallback chain — try each free model in order
+// Model fallback chain — try each free model in order (OpenRouter)
 const FREE_MODELS = [
   "openai/gpt-oss-120b:free",
   "meta-llama/llama-3.3-70b-instruct:free",
@@ -49,7 +98,92 @@ const FREE_MODELS = [
   "qwen/qwen3-coder-480b-a35b:free",
 ];
 
-export async function generateScript(
+// Paid model selection by tier
+const MODEL_TIER = process.env.DEMOFLOW_MODEL_TIER ?? "mini";
+
+function isOpenRouter(): boolean {
+  return !process.env.OPENAI_API_KEY && !!process.env.OPENROUTER_API_KEY;
+}
+
+function getScriptModel(): string {
+  const prefix = isOpenRouter() ? "openai/" : "";
+  switch (MODEL_TIER) {
+    case "full": return `${prefix}gpt-4.1`;
+    case "sonnet": throw new Error("sonnet tier not implemented yet");
+    case "mini": default: return `${prefix}gpt-4.1-mini`;
+  }
+}
+
+/**
+ * Generate script using OpenAI (paid, higher quality).
+ * Uses response_format json_object with a wrapper schema to avoid
+ * the array-at-top-level OpenAI quirk, then unwraps.
+ */
+async function generateScriptOpenAI(
+  url: string,
+  description: string
+): Promise<StepInstruction[]> {
+  const apiKey = process.env.OPENAI_API_KEY || process.env.OPENROUTER_API_KEY;
+  if (!apiKey) throw new Error("No API key set (OPENAI_API_KEY or OPENROUTER_API_KEY)");
+
+  const client = new OpenAI({
+    apiKey,
+    ...(isOpenRouter() ? {
+      baseURL: "https://openrouter.ai/api/v1",
+      defaultHeaders: {
+        "HTTP-Referer": "https://demoflow.ai",
+        "X-Title": "DemoFlow AI",
+      },
+    } : {}),
+  });
+  const model = getScriptModel();
+
+  // Wrap the system prompt to request JSON object (not array) at top level
+  const wrappedSystemPrompt = SYSTEM_PROMPT + `\n\nIMPORTANT: Return a JSON OBJECT with a "steps" key containing the array, like: { "steps": [...] }`;
+
+  const userPrompt = `Target URL: ${url}\n\nFlow description: ${description}\n\nGenerate the browser automation script.`;
+
+  try {
+    console.log(`[LLM] Using OpenAI model: ${model}`);
+    const response = await client.chat.completions.create({
+      model,
+      messages: [
+        { role: "system", content: wrappedSystemPrompt },
+        { role: "user", content: userPrompt },
+      ],
+      response_format: { type: "json_object" },
+      temperature: 0.3,
+      max_tokens: 4096,
+    });
+
+    // Track usage for cost telemetry
+    if (response.usage) {
+      trackOpenAICall("current", model, response.usage);
+    }
+
+    const content = response.choices[0]?.message?.content;
+    if (!content) throw new Error("Empty response from OpenAI");
+
+    // Unwrap { "steps": [...] }
+    const parsed = JSON.parse(content);
+    const stepsArray = Array.isArray(parsed) ? parsed : parsed.steps;
+    if (!stepsArray || !Array.isArray(stepsArray)) throw new Error("No steps array in response");
+
+    const steps = stepsArray.map(validateStep).filter(Boolean) as StepInstruction[];
+    if (steps.length === 0) throw new Error("No valid steps generated");
+
+    console.log(`[LLM] OpenAI ${model} generated ${steps.length} steps`);
+    return steps;
+  } catch (err) {
+    console.warn(`[LLM] OpenAI ${model} failed: ${err instanceof Error ? err.message : err}`);
+    throw err;
+  }
+}
+
+/**
+ * Generate script using OpenRouter free models (fallback).
+ */
+async function generateScriptOpenRouter(
   url: string,
   description: string
 ): Promise<StepInstruction[]> {
@@ -116,24 +250,57 @@ export async function generateScript(
 }
 
 /**
+ * Generate a browser automation script.
+ * Prefers OpenAI (paid, higher quality) if OPENAI_API_KEY is set.
+ * Falls back to OpenRouter free models otherwise.
+ */
+export async function generateScript(
+  url: string,
+  description: string
+): Promise<StepInstruction[]> {
+  if (process.env.OPENAI_API_KEY || process.env.OPENROUTER_API_KEY) {
+    try {
+      return await generateScriptOpenAI(url, description);
+    } catch {
+      console.warn(`[LLM] Primary provider failed, falling back to OpenRouter free models`);
+    }
+  }
+  return generateScriptOpenRouter(url, description);
+}
+
+/**
  * Fallback script for testing when LLM is unavailable.
  * Generates a simple scroll-based demo.
  */
 function getFallbackScript(url: string, description: string): StepInstruction[] {
-  return [
+  // Try to extract a section name from the description for smarter scrolling
+  const scrollToMatch = description.match(/scroll\s+(?:to|down\s+(?:to|till|until))\s+(.+?)(?:\s*,|\s*$)/i);
+  const scrollTarget = scrollToMatch?.[1]?.trim();
+
+  const steps: StepInstruction[] = [
     { action: "navigate", url },
     { action: "wait", duration: 2000 },
     { action: "screenshot", label: "homepage loaded" },
-    { action: "scroll", pixels: 600, label: "Scroll down" },
-    { action: "wait", duration: 1500 },
-    { action: "screenshot", label: "after scroll" },
-    { action: "scroll", pixels: 500, label: "Scroll further" },
-    { action: "wait", duration: 1500 },
-    { action: "screenshot", label: "after second scroll" },
-    { action: "scroll", pixels: 500, label: "Scroll to bottom" },
-    { action: "wait", duration: 1500 },
-    { action: "screenshot", label: "bottom of page" },
   ];
+
+  if (scrollTarget) {
+    steps.push(
+      { action: "scrollTo", description: scrollTarget, label: `Scroll to ${scrollTarget}` },
+      { action: "wait", duration: 1500 },
+      { action: "screenshot", label: `${scrollTarget} section` },
+    );
+  } else {
+    steps.push(
+      { action: "scroll", pixels: 600, label: "Scroll down" },
+      { action: "wait", duration: 1500 },
+      { action: "screenshot", label: "after scroll" },
+      { action: "scroll", pixels: 500, label: "Scroll further" },
+      { action: "wait", duration: 1500 },
+      { action: "screenshot", label: "after second scroll" },
+    );
+  }
+
+  return steps;
 }
 
 function parseSteps(content: string): StepInstruction[] {
@@ -160,78 +327,29 @@ function parseSteps(content: string): StepInstruction[] {
   }
 }
 
+/**
+ * Validate and normalize a step from LLM output.
+ * Uses the ACTION_ALIASES map to accept any reasonable action name
+ * the LLM might invent (scrollTill, scroll_to, tap, mouseover, etc.)
+ */
 function validateStep(step: unknown): StepInstruction | null {
   if (!step || typeof step !== "object") return null;
   const s = step as Record<string, unknown>;
-  const validActions = ["navigate", "click", "scroll", "type", "wait", "screenshot"];
-  if (!s.action || !validActions.includes(s.action as string)) return null;
+  if (!s.action || typeof s.action !== "string") return null;
+
+  const normalized = normalizeAction(s.action);
+  if (!normalized) {
+    console.warn(`[LLM] Unknown action "${s.action}", dropping step`);
+    return null;
+  }
+  s.action = normalized;
+
+  // Auto-fix: if scroll has a description but no pixels, it's actually scrollTo
+  if (normalized === "scroll" && s.description && !s.pixels) {
+    s.action = "scrollTo";
+  }
+
   return s as unknown as StepInstruction;
 }
 
-/**
- * Resolve a semantic element description to a Playwright locator using
- * the page's accessibility tree and a fast LLM call.
- * Returns a Playwright locator string like: getByRole("button", { name: "Get Started" })
- * or null if resolution fails.
- */
-export async function resolveElementWithAI(
-  pageElements: string,
-  elementDescription: string
-): Promise<string | null> {
-  const client = new OpenAI({
-    baseURL: "https://openrouter.ai/api/v1",
-    apiKey: process.env.OPENROUTER_API_KEY,
-    defaultHeaders: {
-      "HTTP-Referer": "https://demoflow.ai",
-      "X-Title": "DemoFlow AI",
-    },
-  });
-
-  const prompt = `Find the element matching: "${elementDescription}"
-
-Available elements:
-${pageElements.slice(0, 4000)}
-
-Return ONE JSON object. No explanation. No reasoning. Just the JSON.
-Examples:
-{"method":"getByRole","role":"button","name":"Sign in"}
-{"method":"getByText","text":"Download Free"}
-{"method":"getByPlaceholder","placeholder":"Email"}
-{"method":"css","selector":"input[type=\"email\"]"}
-
-Match the element text/name exactly as it appears in the list above. Do NOT add words like "button" or "field" to the name/text — use the exact text from the list.`;
-
-  for (const model of FREE_MODELS) {
-    try {
-      const response = await client.chat.completions.create(
-        {
-          model,
-          messages: [{ role: "user", content: prompt }],
-          temperature: 0,
-          max_tokens: 200,
-        },
-        { timeout: 8000 }
-      );
-
-      const content = response.choices[0]?.message?.content?.trim();
-      if (!content) continue;
-
-      // Parse the JSON response — AI may include reasoning text, extract just the JSON
-      const jsonMatch = content.match(/\{[^{}]*\}/);
-      if (!jsonMatch) continue;
-
-      const locator = JSON.parse(jsonMatch[0]);
-      if (locator.method) return JSON.stringify(locator);
-    } catch (err: unknown) {
-      // Skip immediately on rate limit — don't waste time on 429s
-      const msg = err instanceof Error ? err.message : String(err);
-      if (/429|rate.limit/i.test(msg)) {
-        console.log(`[LLM] Element resolution: ${model} rate-limited, skipping`);
-        continue;
-      }
-      continue;
-    }
-  }
-
-  return null;
-}
+// resolveElementWithAI has been superseded by vision-resolver.ts (Phase 1)

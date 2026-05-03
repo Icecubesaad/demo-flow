@@ -8,7 +8,7 @@ import {
 import { GradientBackground } from "../components/GradientBackground";
 import { MacWindowFrame } from "../components/MacWindowFrame";
 import { ZoomTransform } from "../components/ZoomTransform";
-import { CursorOverlay } from "../components/CursorOverlay";
+import { BlurredCursorLayer } from "../components/BlurredCursorLayer";
 import { EventLog } from "../types";
 
 export interface DemoVideoProps {
@@ -27,36 +27,31 @@ export const DemoVideo: React.FC<DemoVideoProps> = ({
   // Original recording viewport — used for normalizing click coordinates
   const recordingViewport = eventLog.viewport;
 
-  // Size the Mac window frame to match the recording's aspect ratio
-  // so the video fills the entire content area without gaps or cropping
-  const padding = 60;
-  const titleBarHeight = 40;
+  // Size the Mac window frame to match the recording's aspect ratio.
+  // We always fit to max width (full canvas minus a small margin for shadow),
+  // then compute height from the aspect ratio. This gives the biggest possible view.
+  const sidePadding = 16;   // just enough for the drop-shadow to show
+  const topPadding = 16;
+  const titleBarHeight = 32;
   const recordingAspect = recordingViewport.width / recordingViewport.height;
 
-  // Calculate frame dimensions: content area must have the same aspect as the recording
-  // contentWidth / contentHeight = recordingAspect
-  // contentWidth = frameWidth, contentHeight = frameHeight - titleBarHeight
-  // So: frameWidth / (frameHeight - titleBarHeight) = recordingAspect
-  const maxFrameWidth = width - padding * 2;
-  const maxFrameHeight = height - padding * 2;
+  // Always use full width
+  const frameWidth = width - sidePadding * 2;
+  // Content area height derived from aspect ratio
+  const contentHeight = Math.round(frameWidth / recordingAspect);
+  const frameHeight = contentHeight + titleBarHeight;
 
-  let frameWidth: number;
-  let frameHeight: number;
+  // If the frame is too tall (unusual), fall back to height-fit
+  const maxFrameHeight = height - topPadding * 2;
+  const finalFrameWidth = frameHeight <= maxFrameHeight
+    ? frameWidth
+    : Math.round((maxFrameHeight - titleBarHeight) * recordingAspect);
+  const finalContentHeight = frameHeight <= maxFrameHeight
+    ? contentHeight
+    : maxFrameHeight - titleBarHeight;
+  const finalFrameHeight = finalContentHeight + titleBarHeight;
 
-  // Try fitting to max width first
-  const frameHeightForMaxWidth = maxFrameWidth / recordingAspect + titleBarHeight;
-  if (frameHeightForMaxWidth <= maxFrameHeight) {
-    frameWidth = maxFrameWidth;
-    frameHeight = frameHeightForMaxWidth;
-  } else {
-    // Fit to max height instead
-    frameHeight = maxFrameHeight;
-    frameWidth = (frameHeight - titleBarHeight) * recordingAspect;
-  }
-
-  // Content area exactly matches the recording aspect ratio
-  const contentWidth = frameWidth;
-  const contentHeight = frameHeight - titleBarHeight;
+  const contentWidth = finalFrameWidth;
 
   return (
     <AbsoluteFill>
@@ -67,23 +62,23 @@ export const DemoVideo: React.FC<DemoVideoProps> = ({
       <div
         style={{
           position: "absolute",
-          left: (width - frameWidth) / 2,
-          top: (height - frameHeight) / 2,
-          width: frameWidth,
-          height: frameHeight,
+          left: (width - finalFrameWidth) / 2,
+          top: (height - finalFrameHeight) / 2,
+          width: finalFrameWidth,
+          height: finalFrameHeight,
         }}
       >
         <MacWindowFrame
           title={windowTitle || eventLog.url}
-          width={frameWidth}
-          height={frameHeight}
+          width={finalFrameWidth}
+          height={finalFrameHeight}
         >
           {/* Zoom transform wraps the inner content (video + cursor) */}
           <ZoomTransform
             events={eventLog.events}
             durationMs={eventLog.duration}
             viewportWidth={contentWidth}
-            viewportHeight={contentHeight}
+            viewportHeight={finalContentHeight}
             recordingWidth={recordingViewport.width}
             recordingHeight={recordingViewport.height}
           >
@@ -92,17 +87,17 @@ export const DemoVideo: React.FC<DemoVideoProps> = ({
               src={staticFile(videoSrc)}
               style={{
                 width: contentWidth,
-                height: contentHeight,
+                height: finalContentHeight,
                 objectFit: "cover",
               }}
             />
 
             {/* Cursor overlay on top of the video */}
-            <CursorOverlay
+            <BlurredCursorLayer
               events={eventLog.events}
               durationMs={eventLog.duration}
               viewportWidth={contentWidth}
-              viewportHeight={contentHeight}
+              viewportHeight={finalContentHeight}
               recordingWidth={recordingViewport.width}
               recordingHeight={recordingViewport.height}
             />

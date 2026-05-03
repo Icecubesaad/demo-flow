@@ -21,8 +21,8 @@ interface ZoomTransformProps {
 const CLICK_SCALE = 1.8;       // Zoom level for button clicks
 const FORM_SCALE = 2.5;        // Zoom level for form fields — only the field visible
 const MIN_SCALE = 1.0;
-const ZOOM_OUT_MS = 800;       // Ease out after action (slower for smoothness)
-const ZOOM_DWELL_MS = 1000;    // Hold zoom after click/type for 1s pause
+const ZOOM_OUT_MS = 1200;      // Ease out after action (slower for smoothness)
+const ZOOM_DWELL_MS = 1200;    // Hold zoom after click/type for 1.2s pause
 
 export const ZoomTransform: React.FC<ZoomTransformProps> = ({
   events,
@@ -56,16 +56,19 @@ export const ZoomTransform: React.FC<ZoomTransformProps> = ({
     if (cursor.movedFromCloseTarget) {
       // Moving from a nearby target (e.g. email → password field)
       // → Stay zoomed, LINEARLY pan the zoom center from previous target to next target
-      // Don't follow cursor's Bézier path — just interpolate between the two field positions
-      scale = targetScale;
+      // Also interpolate scale if the two targets have different zoom levels
       const clickEvents = events.filter(e => e.type === "click" || e.type === "type");
       // Find the last event before the current approaching target
       for (let i = clickEvents.length - 1; i >= 0; i--) {
         if (clickEvents[i].timestamp <= currentMs) {
           const prevTargetX = mapX(clickEvents[i].x);
           const prevTargetY = mapY(clickEvents[i].y);
+          const prevScale = clickEvents[i].type === "type" ? FORM_SCALE : CLICK_SCALE;
+          
+          // Interpolate both position AND scale
           zoomCenterX = interpolate(cursor.approachProgress, [0, 1], [prevTargetX, cursor.targetX]);
           zoomCenterY = interpolate(cursor.approachProgress, [0, 1], [prevTargetY, cursor.targetY]);
+          scale = interpolate(cursor.approachProgress, [0, 1], [prevScale, targetScale]);
           break;
         }
       }
@@ -107,7 +110,7 @@ export const ZoomTransform: React.FC<ZoomTransformProps> = ({
                 currentMs,
                 [dwellEnd, zoomOutEnd],
                 [1, 0],
-                { extrapolateLeft: "clamp", extrapolateRight: "clamp", easing: Easing.bezier(0.25, 0.1, 0.25, 1) }
+                { extrapolateLeft: "clamp", extrapolateRight: "clamp", easing: Easing.out(Easing.cubic) }
               );
               scale = MIN_SCALE + (targetScale - MIN_SCALE) * progress;
               zoomCenterX = mapX(evt.x);
@@ -116,7 +119,7 @@ export const ZoomTransform: React.FC<ZoomTransformProps> = ({
           }
         } else {
           // ── Click event: dwell then zoom out ──
-          const dwellEnd = evt.timestamp + ZOOM_DWELL_MS; // 1s pause after click
+          const dwellEnd = evt.timestamp + ZOOM_DWELL_MS; // 1.2s pause after click
 
           if (currentMs < dwellEnd) {
             scale = targetScale;
@@ -135,7 +138,7 @@ export const ZoomTransform: React.FC<ZoomTransformProps> = ({
                 currentMs,
                 [dwellEnd, zoomOutEnd],
                 [1, 0],
-                { extrapolateLeft: "clamp", extrapolateRight: "clamp", easing: Easing.bezier(0.25, 0.1, 0.25, 1) }
+                { extrapolateLeft: "clamp", extrapolateRight: "clamp", easing: Easing.out(Easing.cubic) }
               );
               scale = MIN_SCALE + (targetScale - MIN_SCALE) * progress;
               zoomCenterX = mapX(evt.x);
@@ -149,6 +152,23 @@ export const ZoomTransform: React.FC<ZoomTransformProps> = ({
   }
 
   scale = Math.max(MIN_SCALE, Math.min(FORM_SCALE, scale));
+
+  // ── Zoom motion blur (lightweight) ────────────────────────────
+  // Estimate blur from approach/dwell progress without extra computation.
+  // Blur is strongest at the START of zoom transitions (fast movement).
+  let motionBlur = 0;
+  if (cursor.approaching) {
+    // Zoom-in: blur strongest at start of approach, fades as it settles
+    const speed = cursor.approachProgress < 0.3 ? (0.3 - cursor.approachProgress) / 0.3 : 0;
+    motionBlur = speed * 2.5;
+  } else if (cursor.visible && scale > MIN_SCALE + 0.05) {
+    // Check if we're in the zoom-out phase (scale decreasing toward 1.0)
+    // Approximate by checking if scale is close to MIN_SCALE
+    const distFromMin = (scale - MIN_SCALE) / (CLICK_SCALE - MIN_SCALE);
+    if (distFromMin < 0.3) {
+      motionBlur = (0.3 - distFromMin) / 0.3 * 2.0;
+    }
+  }
 
   // Calculate transform: zoom toward the target point
   const translateX = (1 - scale) * zoomCenterX;
@@ -170,6 +190,7 @@ export const ZoomTransform: React.FC<ZoomTransformProps> = ({
           width: "100%",
           height: "100%",
           willChange: "transform",
+          filter: motionBlur > 0.15 ? `blur(${motionBlur.toFixed(1)}px)` : "none",
         }}
       >
         {children}

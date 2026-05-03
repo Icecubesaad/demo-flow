@@ -1,9 +1,9 @@
 import { NextResponse } from "next/server";
-import { createJob, updateJob, getJob } from "@/lib/job-store";
+import { createJob, updateJob } from "@/lib/job-store";
 import { generateScript } from "@/lib/llm";
-import { executeFlow } from "@/lib/executor";
+import { executeFlow, AuthOptions } from "@/lib/executor";
 import { renderCinematicVideo } from "@/lib/render";
-import { applyMotionBlur } from "@/lib/motion-blur";
+import { validateCookies, validateStorageState } from "@/lib/auth-validate";
 import { EventLog } from "@/remotion/types";
 import fs from "fs";
 import path from "path";
@@ -11,7 +11,7 @@ import path from "path";
 export async function POST(request: Request) {
   try {
     const body = await request.json();
-    const { url, description } = body;
+    const { url, description, auth: rawAuth, captureTier } = body;
 
     if (!url || !description) {
       return NextResponse.json(
@@ -20,10 +20,41 @@ export async function POST(request: Request) {
       );
     }
 
+    // Validate auth payload if provided
+    let auth: AuthOptions | undefined;
+    if (rawAuth && rawAuth.mode !== "none") {
+      if (rawAuth.mode === "cookies") {
+        const validation = validateCookies(rawAuth.cookies);
+        if (!validation.ok) {
+          return NextResponse.json(
+            { error: `Invalid cookies: ${validation.errors.join(", ")}` },
+            { status: 400 }
+          );
+        }
+        auth = { mode: "cookies", cookies: validation.cleaned };
+      } else if (rawAuth.mode === "storageState") {
+        const validation = validateStorageState(rawAuth.storageState);
+        if (!validation.ok) {
+          return NextResponse.json(
+            { error: `Invalid storageState: ${validation.errors.join(", ")}` },
+            { status: 400 }
+          );
+        }
+        auth = { mode: "storageState", storageState: validation.cleaned };
+      } else if (rawAuth.mode === "browserbase") {
+        auth = { mode: "browserbase", browserbaseContextId: rawAuth.browserbaseContextId };
+      }
+    }
+
+    // Override capture tier if provided
+    if (captureTier && ["hd", "qhd", "uhd"].includes(captureTier)) {
+      process.env.DEMOFLOW_CAPTURE_TIER = captureTier;
+    }
+
     const job = createJob(url, description);
 
     // Run the pipeline asynchronously
-    runPipeline(job.id, url, description).catch((err) => {
+    runPipeline(job.id, url, description, auth).catch((err) => {
       console.error(`Pipeline error for job ${job.id}:`, err);
       updateJob(job.id, {
         status: "error",
@@ -43,7 +74,8 @@ export async function POST(request: Request) {
 async function runPipeline(
   jobId: string,
   url: string,
-  description: string
+  description: string,
+  auth?: AuthOptions
 ) {
   // Step 1: Generate script via LLM
   console.log(`[Pipeline ${jobId}] Step 1: Generating script...`);
@@ -57,7 +89,7 @@ async function runPipeline(
   const result = await executeFlow(jobId, steps, (step, total) => {
     const progress = 30 + Math.round((step / total) * 30);
     updateJob(jobId, { progress });
-  });
+  }, auth);
   console.log(`[Pipeline ${jobId}] Execution complete. Video: ${result.videoPath}, Duration: ${result.duration}ms`);
 
   // Step 3: Render cinematic video via Remotion

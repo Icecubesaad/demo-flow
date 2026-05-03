@@ -24,9 +24,9 @@ export interface CursorState {
 // How long the cursor takes to move from one point to the next
 const CURSOR_MOVE_DURATION_MS = 700;
 
-// Pixel threshold (in content coords) — if next target is within this distance,
+// Pixel threshold (in RECORDING coords) — if next target is within this distance,
 // don't zoom out between them (e.g. email → password fields)
-const CLOSE_TARGET_THRESHOLD_PX = 250;
+const CLOSE_TARGET_THRESHOLD_PX = 400;
 
 export function computeCursorState(
   currentMs: number,
@@ -82,10 +82,12 @@ export function computeCursorState(
       // Check if this first target is close to the one after it
       let firstTargetIsClose = false;
       if (targets.length > 1) {
-        const nextX = mapX(targets[1].x);
-        const nextY = mapY(targets[1].y);
-        const dist = Math.sqrt((nextX - toX) ** 2 + (nextY - toY) ** 2);
-        firstTargetIsClose = dist < CLOSE_TARGET_THRESHOLD_PX;
+        // Calculate distance in RECORDING coords (not content coords)
+        const distRecording = Math.sqrt(
+          (targets[1].x - firstTarget.x) ** 2 + 
+          (targets[1].y - firstTarget.y) ** 2
+        );
+        firstTargetIsClose = distRecording < CLOSE_TARGET_THRESHOLD_PX;
       }
       return {
         x, y,
@@ -115,9 +117,9 @@ export function computeCursorState(
   }
 
   // Cursor is at the last reached target
-  let cursorX = mapX(targets[lastIdx].x);
-  let cursorY = mapY(targets[lastIdx].y);
-  let visible = true;
+  const cursorX = mapX(targets[lastIdx].x);
+  const cursorY = mapY(targets[lastIdx].y);
+  const visible = true;
 
   // ── Check if cursor is moving toward the next target ──
   const nextIdx = lastIdx + 1;
@@ -140,16 +142,21 @@ export function computeCursorState(
       // Check if the target we're approaching is close to the one after it
       let approachingTargetIsClose = false;
       if (nextIdx + 1 < targets.length) {
-        const afterNextX = mapX(targets[nextIdx + 1].x);
-        const afterNextY = mapY(targets[nextIdx + 1].y);
-        const dist = Math.sqrt((afterNextX - toX) ** 2 + (afterNextY - toY) ** 2);
-        approachingTargetIsClose = dist < CLOSE_TARGET_THRESHOLD_PX;
+        // Calculate distance in RECORDING coords
+        const distRecording = Math.sqrt(
+          (targets[nextIdx + 1].x - nextTarget.x) ** 2 + 
+          (targets[nextIdx + 1].y - nextTarget.y) ** 2
+        );
+        approachingTargetIsClose = distRecording < CLOSE_TARGET_THRESHOLD_PX;
       }
       // Check if the previous target (where we came from) was a type field
       const prevTargetType = targets[lastIdx].type as "click" | "type";
-      // Check if distance from previous target to current approaching target is close
-      const distFromPrev = Math.sqrt((toX - fromX) ** 2 + (toY - fromY) ** 2);
-      const movedFromCloseTarget = distFromPrev < CLOSE_TARGET_THRESHOLD_PX;
+      // Check if distance from previous target to current approaching target is close (in RECORDING coords)
+      const distFromPrevRecording = Math.sqrt(
+        (nextTarget.x - targets[lastIdx].x) ** 2 + 
+        (nextTarget.y - targets[lastIdx].y) ** 2
+      );
+      const movedFromCloseTarget = distFromPrevRecording < CLOSE_TARGET_THRESHOLD_PX;
       return {
         x, y,
         visible: true,
@@ -166,13 +173,14 @@ export function computeCursorState(
     }
   }
 
-  // Check if next target is close to current position
+  // Check if next target is close to current position (in RECORDING coords)
   let nextTargetIsClose = false;
   if (nextIdx < targets.length) {
-    const nextX = mapX(targets[nextIdx].x);
-    const nextY = mapY(targets[nextIdx].y);
-    const dist = Math.sqrt((nextX - cursorX) ** 2 + (nextY - cursorY) ** 2);
-    nextTargetIsClose = dist < CLOSE_TARGET_THRESHOLD_PX;
+    const distRecording = Math.sqrt(
+      (targets[nextIdx].x - targets[lastIdx].x) ** 2 + 
+      (targets[nextIdx].y - targets[lastIdx].y) ** 2
+    );
+    nextTargetIsClose = distRecording < CLOSE_TARGET_THRESHOLD_PX;
   }
 
   // Cursor is stationary at the last target

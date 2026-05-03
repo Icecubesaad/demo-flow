@@ -1,4 +1,5 @@
 import React from "react";
+import { Img, staticFile } from "remotion";
 
 interface MacWindowFrameProps {
   title?: string;
@@ -13,8 +14,8 @@ export const MacWindowFrame: React.FC<MacWindowFrameProps> = ({
   width,
   height,
 }) => {
-  const titleBarHeight = 40;
-  const borderRadius = 12;
+  const titleBarHeight = 32;
+  const borderRadius = 10;
 
   return (
     <div
@@ -23,7 +24,7 @@ export const MacWindowFrame: React.FC<MacWindowFrameProps> = ({
         height,
         borderRadius,
         overflow: "hidden",
-        boxShadow: "0 25px 80px rgba(0,0,0,0.5), 0 10px 30px rgba(0,0,0,0.3)",
+        boxShadow: "0 25px 80px rgba(0,0,0,0.6), 0 10px 30px rgba(0,0,0,0.4)",
         display: "flex",
         flexDirection: "column",
         backgroundColor: "#1E1E1E",
@@ -36,8 +37,8 @@ export const MacWindowFrame: React.FC<MacWindowFrameProps> = ({
           backgroundColor: "#2D2D2D",
           display: "flex",
           alignItems: "center",
-          paddingLeft: 16,
-          paddingRight: 16,
+          paddingLeft: 14,
+          paddingRight: 14,
           flexShrink: 0,
           position: "relative",
           borderTopLeftRadius: borderRadius,
@@ -45,27 +46,27 @@ export const MacWindowFrame: React.FC<MacWindowFrameProps> = ({
         }}
       >
         {/* Traffic lights */}
-        <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+        <div style={{ display: "flex", gap: 7, alignItems: "center" }}>
           <div
             style={{
-              width: 12,
-              height: 12,
+              width: 11,
+              height: 11,
               borderRadius: "50%",
               backgroundColor: "#FF5F57",
             }}
           />
           <div
             style={{
-              width: 12,
-              height: 12,
+              width: 11,
+              height: 11,
               borderRadius: "50%",
               backgroundColor: "#FEBC2E",
             }}
           />
           <div
             style={{
-              width: 12,
-              height: 12,
+              width: 11,
+              height: 11,
               borderRadius: "50%",
               backgroundColor: "#28C840",
             }}
@@ -80,7 +81,7 @@ export const MacWindowFrame: React.FC<MacWindowFrameProps> = ({
               left: "50%",
               transform: "translateX(-50%)",
               color: "#999",
-              fontSize: 13,
+              fontSize: 12,
               fontFamily: "-apple-system, BlinkMacSystemFont, sans-serif",
               whiteSpace: "nowrap",
             }}
