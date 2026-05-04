@@ -1,50 +1,189 @@
 import OpenAI from "openai";
-import { StepInstruction } from "@/remotion/types";
+import { StepInstruction, StepAction } from "@/remotion/types";
+import { trackOpenAICall } from "@/lib/cost-tracker";
 
-const SYSTEM_PROMPT = `You are an expert browser automation script generator. You convert natural language flow descriptions into structured JSON instruction arrays for Playwright browser automation.
+// ─── Action alias map ──────────────────────────────────────────────
+// LLMs sometimes invent action names. This normalizes ANY reasonable
+// alias to our canonical StepAction names so we never drop a step.
+const ACTION_ALIASES: Record<string, StepAction> = {
+  // Canonical
+  navigate: "navigate", click: "click",
+  scroll: "scroll", scrollto: "scrollTo", type: "type",
+  wait: "wait", screenshot: "screenshot",
+  // Scroll aliases → scrollTo
+  scrolltill: "scrollTo", scrolluntil: "scrollTo",
+  scrolldown: "scrollTo", scrolldownto: "scrollTo",
+  scrolldowntill: "scrollTo", scrolldownuntil: "scrollTo",
+  scrollintoview: "scrollTo",
+  // Click aliases
+  tap: "click", press: "click",
+  // Type aliases
+  input: "type", fill: "type", enter: "type",
+  // Wait aliases
+  pause: "wait", sleep: "wait", delay: "wait",
+  // Screenshot aliases
+  capture: "screenshot", snap: "screenshot",
+  // Navigate aliases
+  goto: "navigate", open: "navigate", visit: "navigate",
+};
 
-You must output a JSON array of step objects. Each step MUST be one of:
-1. { "action": "navigate", "url": "https://..." } — Navigate to a URL
-2. { "action": "click", "selector": "button.signup", "label": "Click Sign Up" } — Click an element using a CSS selector
-3. { "action": "scroll", "pixels": 500, "label": "Scroll down" } — Scroll down by N pixels
-4. { "action": "type", "selector": "input[name='email']", "value": "test@example.com", "label": "Type email" } — Type text into an input field
-5. { "action": "wait", "duration": 2000 } — Pause for N milliseconds (for dramatic effect / page loading)
-6. { "action": "screenshot", "label": "dashboard loaded" } — Mark a key moment for zoom emphasis in the final video
+function normalizeAction(raw: string): StepAction | null {
+  const key = raw.toLowerCase().replace(/[-_\s]/g, "");
+  return ACTION_ALIASES[key] ?? null;
+}
 
-IMPORTANT RULES:
-- Follow the EXACT flow description provided by the user — do not infer additional steps or change the flow
-- Always start with a "navigate" step to the target URL
-- Add a "wait" step (1500-2500ms) after navigation to let the page load
-- Add "wait" steps (800-1500ms) between actions for realistic pacing
-- Add "screenshot" steps at visually important moments (page loaded, section scrolled to, button clicked, etc.)
-- For clicking, use the "click" action with a CSS selector. Use generic selectors: "a", "button", "nav a", "h2", "section", etc.
-- For scrolling, use "scroll" with a pixel value. Typical values: 300-800px per scroll.
-- For typing, use the "type" action with "selector" and "value" fields
-- Use generic CSS selectors that are likely to work on most websites (a, button, h1, h2, nav, section, etc.)
-- If the user says "click on X", generate a click step with a generic selector for that element type
-- If the user says "scroll to X", generate a scroll step
-- End with a "screenshot" step to capture the final state
-- Total duration should feel natural — not too fast, not too slow
-- Output ONLY the JSON array, no markdown fences, no explanation
+const SYSTEM_PROMPT = `You generate browser automation steps from a user's flow description.
 
-Example output:
+ABSOLUTE RULE — FOLLOW THE USER'S DESCRIPTION EXACTLY:
+- Output ONLY the actions the user explicitly described.
+- DO NOT invent, add, or infer ANY action not mentioned.
+- DO NOT add sign-in, login, email, password, or signup steps unless explicitly mentioned.
+- DO NOT add click steps unless the user explicitly says "click".
+
+Step types:
+1. { "action": "navigate", "url": "https://..." } — always first
+2. { "action": "click", "description": "Get Started button", "label": "Click Get Started" }
+3. { "action": "scroll", "pixels": 400, "label": "Scroll down" } — BLIND scroll by fixed pixels. Use ONLY for vague scrolling with no named target.
+4. { "action": "scrollTo", "description": "New Arrivals section", "label": "Scroll to New Arrivals" } — SMART scroll that keeps scrolling until the named section/element is visible on screen.
+5. { "action": "type", "description": "search input field", "value": "query", "label": "Type search" }
+6. { "action": "wait", "duration": 2000 }
+7. { "action": "screenshot", "label": "page loaded" }
+
+CRITICAL — "scroll" vs "scrollTo":
+- Use "scrollTo" whenever the user names a SPECIFIC destination: "scroll to New Arrivals", "scroll down till pricing", "go to the footer"
+- Use "scroll" ONLY for vague scrolling: "scroll down a bit", "scroll through the page"
+- When in doubt, prefer scrollTo — it uses vision to find the target and won't miss.
+
+Rules:
+- Always start with navigate, then wait 2000ms, then screenshot.
+- Add wait (800-1500ms) between actions for pacing.
+- Add screenshot after key interactions and important sections.
+- For click/type/scrollTo, use "description" in plain English. No CSS selectors.
+- End with a screenshot step.
+- Output ONLY the JSON array. No markdown fences. No explanation.
+
+Example — "scroll down till New Arrivals, click first product":
 [
   { "action": "navigate", "url": "https://example.com" },
   { "action": "wait", "duration": 2000 },
   { "action": "screenshot", "label": "homepage loaded" },
-  { "action": "scroll", "pixels": 600, "label": "Scroll to features" },
+  { "action": "scrollTo", "description": "New Arrivals", "label": "Scroll to New Arrivals" },
   { "action": "wait", "duration": 1000 },
-  { "action": "click", "selector": "a[href='#features']", "label": "Click Features link" },
-  { "action": "wait", "duration": 1500 },
-  { "action": "screenshot", "label": "features section" },
-  { "action": "scroll", "pixels": 500, "label": "Scroll to pricing" },
+  { "action": "screenshot", "label": "New Arrivals section" },
+  { "action": "click", "description": "first product card in New Arrivals", "label": "Click first product" },
   { "action": "wait", "duration": 1000 },
-  { "action": "click", "selector": "button:has-text('Get Started')", "label": "Click Get Started" },
+  { "action": "screenshot", "label": "Product page" }
+]
+
+Example — "scroll through hero, scroll to Features, scroll to How it Works":
+[
+  { "action": "navigate", "url": "https://example.com" },
   { "action": "wait", "duration": 2000 },
-  { "action": "screenshot", "label": "signup page" }
+  { "action": "screenshot", "label": "homepage loaded" },
+  { "action": "scroll", "pixels": 600, "label": "Scroll through hero" },
+  { "action": "wait", "duration": 1000 },
+  { "action": "scrollTo", "description": "Features", "label": "Scroll to Features" },
+  { "action": "wait", "duration": 1000 },
+  { "action": "screenshot", "label": "Features section" },
+  { "action": "scrollTo", "description": "How it Works", "label": "Scroll to How it Works" },
+  { "action": "wait", "duration": 1000 },
+  { "action": "screenshot", "label": "How it Works section" }
 ]`;
 
-export async function generateScript(
+// Model fallback chain — try each free model in order (OpenRouter)
+const FREE_MODELS = [
+  "openai/gpt-oss-120b:free",
+  "meta-llama/llama-3.3-70b-instruct:free",
+  "nvidia/nemotron-3-super-120b-a12b:free",
+  "qwen/qwen3-coder-480b-a35b:free",
+];
+
+// Paid model selection by tier
+const MODEL_TIER = process.env.DEMOFLOW_MODEL_TIER ?? "mini";
+
+function isOpenRouter(): boolean {
+  return !process.env.OPENAI_API_KEY && !!process.env.OPENROUTER_API_KEY;
+}
+
+function getScriptModel(): string {
+  const prefix = isOpenRouter() ? "openai/" : "";
+  switch (MODEL_TIER) {
+    case "full": return `${prefix}gpt-4.1`;
+    case "sonnet": throw new Error("sonnet tier not implemented yet");
+    case "mini": default: return `${prefix}gpt-4.1-mini`;
+  }
+}
+
+/**
+ * Generate script using OpenAI (paid, higher quality).
+ * Uses response_format json_object with a wrapper schema to avoid
+ * the array-at-top-level OpenAI quirk, then unwraps.
+ */
+async function generateScriptOpenAI(
+  url: string,
+  description: string
+): Promise<StepInstruction[]> {
+  const apiKey = process.env.OPENAI_API_KEY || process.env.OPENROUTER_API_KEY;
+  if (!apiKey) throw new Error("No API key set (OPENAI_API_KEY or OPENROUTER_API_KEY)");
+
+  const client = new OpenAI({
+    apiKey,
+    ...(isOpenRouter() ? {
+      baseURL: "https://openrouter.ai/api/v1",
+      defaultHeaders: {
+        "HTTP-Referer": "https://demoflow.ai",
+        "X-Title": "DemoFlow AI",
+      },
+    } : {}),
+  });
+  const model = getScriptModel();
+
+  // Wrap the system prompt to request JSON object (not array) at top level
+  const wrappedSystemPrompt = SYSTEM_PROMPT + `\n\nIMPORTANT: Return a JSON OBJECT with a "steps" key containing the array, like: { "steps": [...] }`;
+
+  const userPrompt = `Target URL: ${url}\n\nFlow description: ${description}\n\nGenerate the browser automation script.`;
+
+  try {
+    console.log(`[LLM] Using OpenAI model: ${model}`);
+    const response = await client.chat.completions.create({
+      model,
+      messages: [
+        { role: "system", content: wrappedSystemPrompt },
+        { role: "user", content: userPrompt },
+      ],
+      response_format: { type: "json_object" },
+      temperature: 0.3,
+      max_tokens: 4096,
+    });
+
+    // Track usage for cost telemetry
+    if (response.usage) {
+      trackOpenAICall("current", model, response.usage);
+    }
+
+    const content = response.choices[0]?.message?.content;
+    if (!content) throw new Error("Empty response from OpenAI");
+
+    // Unwrap { "steps": [...] }
+    const parsed = JSON.parse(content);
+    const stepsArray = Array.isArray(parsed) ? parsed : parsed.steps;
+    if (!stepsArray || !Array.isArray(stepsArray)) throw new Error("No steps array in response");
+
+    const steps = stepsArray.map(validateStep).filter(Boolean) as StepInstruction[];
+    if (steps.length === 0) throw new Error("No valid steps generated");
+
+    console.log(`[LLM] OpenAI ${model} generated ${steps.length} steps`);
+    return steps;
+  } catch (err) {
+    console.warn(`[LLM] OpenAI ${model} failed: ${err instanceof Error ? err.message : err}`);
+    throw err;
+  }
+}
+
+/**
+ * Generate script using OpenRouter free models (fallback).
+ */
+async function generateScriptOpenRouter(
   url: string,
   description: string
 ): Promise<StepInstruction[]> {
@@ -61,46 +200,72 @@ export async function generateScript(
 
   let lastError: Error | null = null;
 
-  for (let attempt = 0; attempt < 3; attempt++) {
-    try {
-      const response = await client.chat.completions.create(
-        {
-          model: "openai/gpt-oss-120b:free",
-          messages: [
-            { role: "system", content: SYSTEM_PROMPT },
-            { role: "user", content: userPrompt },
-          ],
-          temperature: 0.3,
-          max_tokens: 4096,
-        },
-        { timeout: 60000 }
-      );
-
-      const content = response.choices[0]?.message?.content;
-      if (!content) throw new Error("Empty response from LLM");
-
-      const steps = parseSteps(content);
-      if (steps.length === 0) throw new Error("No steps generated");
-      return steps;
-    } catch (err: unknown) {
-      lastError = err as Error;
-      const isRetryable =
-        err instanceof Error &&
-        /429|rate.limit|timeout|ECONNRESET|EPIPE|force closed|connection|unavailable/i.test(
-          err.message
+  // Try each model in the fallback chain
+  for (const model of FREE_MODELS) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        console.log(`[LLM] Trying model: ${model} (attempt ${attempt + 1})`);
+        const response = await client.chat.completions.create(
+          {
+            model,
+            messages: [
+              { role: "system", content: SYSTEM_PROMPT },
+              { role: "user", content: userPrompt },
+            ],
+            temperature: 0.3,
+            max_tokens: 4096,
+          },
+          { timeout: 60000 }
         );
-      if (isRetryable && attempt < 2) {
-        const delay = Math.pow(2, attempt) * 3000;
-        console.log(`LLM attempt ${attempt + 1} failed, retrying in ${delay}ms...`);
-        await new Promise((r) => setTimeout(r, delay));
-        continue;
+
+        const content = response.choices[0]?.message?.content;
+        if (!content) throw new Error("Empty response from LLM");
+
+        const steps = parseSteps(content);
+        if (steps.length === 0) throw new Error("No steps generated");
+        console.log(`[LLM] Success with model: ${model}, generated ${steps.length} steps`);
+        return steps;
+      } catch (err: unknown) {
+        lastError = err as Error;
+        const isRetryable =
+          err instanceof Error &&
+          /429|503|rate.limit|timeout|ECONNRESET|EPIPE|force.closed|connection|unavailable|overloaded/i.test(
+            err.message
+          );
+        if (isRetryable && attempt < 1) {
+          console.log(`[LLM] Model ${model} attempt ${attempt + 1} failed, retrying in 3s...`);
+          await new Promise((r) => setTimeout(r, 3000));
+          continue;
+        }
+        // Move to next model
+        console.log(`[LLM] Model ${model} failed: ${lastError?.message}, trying next model...`);
+        break;
       }
     }
   }
 
   // Fallback: return a hardcoded script for testing if LLM fails
-  console.warn(`LLM failed after 3 attempts, using fallback script. Error: ${lastError?.message}`);
+  console.warn(`[LLM] All models failed, using fallback script. Last error: ${lastError?.message}`);
   return getFallbackScript(url, description);
+}
+
+/**
+ * Generate a browser automation script.
+ * Prefers OpenAI (paid, higher quality) if OPENAI_API_KEY is set.
+ * Falls back to OpenRouter free models otherwise.
+ */
+export async function generateScript(
+  url: string,
+  description: string
+): Promise<StepInstruction[]> {
+  if (process.env.OPENAI_API_KEY || process.env.OPENROUTER_API_KEY) {
+    try {
+      return await generateScriptOpenAI(url, description);
+    } catch {
+      console.warn(`[LLM] Primary provider failed, falling back to OpenRouter free models`);
+    }
+  }
+  return generateScriptOpenRouter(url, description);
 }
 
 /**
@@ -108,20 +273,34 @@ export async function generateScript(
  * Generates a simple scroll-based demo.
  */
 function getFallbackScript(url: string, description: string): StepInstruction[] {
-  return [
+  // Try to extract a section name from the description for smarter scrolling
+  const scrollToMatch = description.match(/scroll\s+(?:to|down\s+(?:to|till|until))\s+(.+?)(?:\s*,|\s*$)/i);
+  const scrollTarget = scrollToMatch?.[1]?.trim();
+
+  const steps: StepInstruction[] = [
     { action: "navigate", url },
     { action: "wait", duration: 2000 },
     { action: "screenshot", label: "homepage loaded" },
-    { action: "scroll", pixels: 600, label: "Scroll down" },
-    { action: "wait", duration: 1500 },
-    { action: "screenshot", label: "after scroll" },
-    { action: "scroll", pixels: 500, label: "Scroll further" },
-    { action: "wait", duration: 1500 },
-    { action: "screenshot", label: "after second scroll" },
-    { action: "scroll", pixels: 500, label: "Scroll to bottom" },
-    { action: "wait", duration: 1500 },
-    { action: "screenshot", label: "bottom of page" },
   ];
+
+  if (scrollTarget) {
+    steps.push(
+      { action: "scrollTo", description: scrollTarget, label: `Scroll to ${scrollTarget}` },
+      { action: "wait", duration: 1500 },
+      { action: "screenshot", label: `${scrollTarget} section` },
+    );
+  } else {
+    steps.push(
+      { action: "scroll", pixels: 600, label: "Scroll down" },
+      { action: "wait", duration: 1500 },
+      { action: "screenshot", label: "after scroll" },
+      { action: "scroll", pixels: 500, label: "Scroll further" },
+      { action: "wait", duration: 1500 },
+      { action: "screenshot", label: "after second scroll" },
+    );
+  }
+
+  return steps;
 }
 
 function parseSteps(content: string): StepInstruction[] {
@@ -148,10 +327,29 @@ function parseSteps(content: string): StepInstruction[] {
   }
 }
 
+/**
+ * Validate and normalize a step from LLM output.
+ * Uses the ACTION_ALIASES map to accept any reasonable action name
+ * the LLM might invent (scrollTill, scroll_to, tap, mouseover, etc.)
+ */
 function validateStep(step: unknown): StepInstruction | null {
   if (!step || typeof step !== "object") return null;
   const s = step as Record<string, unknown>;
-  const validActions = ["navigate", "click", "scroll", "type", "wait", "screenshot"];
-  if (!s.action || !validActions.includes(s.action as string)) return null;
+  if (!s.action || typeof s.action !== "string") return null;
+
+  const normalized = normalizeAction(s.action);
+  if (!normalized) {
+    console.warn(`[LLM] Unknown action "${s.action}", dropping step`);
+    return null;
+  }
+  s.action = normalized;
+
+  // Auto-fix: if scroll has a description but no pixels, it's actually scrollTo
+  if (normalized === "scroll" && s.description && !s.pixels) {
+    s.action = "scrollTo";
+  }
+
   return s as unknown as StepInstruction;
 }
+
+// resolveElementWithAI has been superseded by vision-resolver.ts (Phase 1)

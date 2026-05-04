@@ -5,6 +5,7 @@ import {
   Easing,
 } from "remotion";
 import { ClickEvent } from "../types";
+import { computeCursorState } from "../lib/cursorPath";
 
 interface ZoomTransformProps {
   events: ClickEvent[];
@@ -17,11 +18,11 @@ interface ZoomTransformProps {
 }
 
 // Zoom config
-const ZOOM_IN_START_MS = 300; // Start zooming before click
-const ZOOM_IN_PEAK_MS = 0; // Peak at click time
-const ZOOM_OUT_DURATION_MS = 800; // Ease out after click
-const MAX_SCALE = 2.0;
+const CLICK_SCALE = 1.8;       // Zoom level for button clicks
+const FORM_SCALE = 2.5;        // Zoom level for form fields — only the field visible
 const MIN_SCALE = 1.0;
+const ZOOM_OUT_MS = 1200;      // Ease out after action (slower for smoothness)
+const ZOOM_DWELL_MS = 1200;    // Hold zoom after click/type for 1.2s pause
 
 export const ZoomTransform: React.FC<ZoomTransformProps> = ({
   events,
@@ -36,76 +37,142 @@ export const ZoomTransform: React.FC<ZoomTransformProps> = ({
   const fps = 30;
   const currentMs = (frame / fps) * 1000;
 
-  // Filter to click events only (events with meaningful positions)
-  const clickEvents = events.filter(
-    (e) =>
-      e.x > 0 &&
-      e.y > 0 &&
-      !e.label?.startsWith("navigate") &&
-      !e.label?.startsWith("screenshot")
+  const cursor = computeCursorState(
+    currentMs, events, viewportWidth, viewportHeight, recordingWidth, recordingHeight
   );
 
-  // Calculate current zoom state
+  // Map recording coords to content coords
+  const mapX = (x: number) => (x / recordingWidth) * viewportWidth;
+  const mapY = (y: number) => (y / recordingHeight) * viewportHeight;
+
   let scale = MIN_SCALE;
-  let translateX = 0;
-  let translateY = 0;
+  let zoomCenterX = viewportWidth / 2;
+  let zoomCenterY = viewportHeight / 2;
 
-  for (const click of clickEvents) {
-    const clickMs = click.timestamp;
+  if (cursor.approaching) {
+    // ── Cursor is moving toward a target ──
+    const targetScale = cursor.isTypeTarget ? FORM_SCALE : CLICK_SCALE;
 
-    // Zoom-in phase: starts ZOOM_IN_START_MS before click
-    const zoomInStart = clickMs - ZOOM_IN_START_MS;
-    // Zoom-out phase: starts at click, lasts ZOOM_OUT_DURATION_MS
-    const zoomOutEnd = clickMs + ZOOM_OUT_DURATION_MS;
-
-    if (currentMs >= zoomInStart && currentMs < clickMs) {
-      // Zooming IN — decelerate easing
-      const progress = interpolate(
-        currentMs,
-        [zoomInStart, clickMs],
-        [0, 1],
-        {
-          extrapolateLeft: "clamp",
-          extrapolateRight: "clamp",
-          easing: Easing.bezier(0.25, 0.1, 0.25, 1), // Decelerate
+    if (cursor.movedFromCloseTarget) {
+      // Moving from a nearby target (e.g. email → password field)
+      // → Stay zoomed, LINEARLY pan the zoom center from previous target to next target
+      // Also interpolate scale if the two targets have different zoom levels
+      const clickEvents = events.filter(e => e.type === "click" || e.type === "type");
+      // Find the last event before the current approaching target
+      for (let i = clickEvents.length - 1; i >= 0; i--) {
+        if (clickEvents[i].timestamp <= currentMs) {
+          const prevTargetX = mapX(clickEvents[i].x);
+          const prevTargetY = mapY(clickEvents[i].y);
+          const prevScale = clickEvents[i].type === "type" ? FORM_SCALE : CLICK_SCALE;
+          
+          // Interpolate both position AND scale
+          zoomCenterX = interpolate(cursor.approachProgress, [0, 1], [prevTargetX, cursor.targetX]);
+          zoomCenterY = interpolate(cursor.approachProgress, [0, 1], [prevTargetY, cursor.targetY]);
+          scale = interpolate(cursor.approachProgress, [0, 1], [prevScale, targetScale]);
+          break;
         }
-      );
-      scale = MIN_SCALE + (MAX_SCALE - MIN_SCALE) * progress;
+      }
+    } else {
+      // Normal approach: zoom in proportionally as cursor approaches
+      scale = MIN_SCALE + (targetScale - MIN_SCALE) * cursor.approachProgress;
+      zoomCenterX = cursor.targetX;
+      zoomCenterY = cursor.targetY;
+    }
+  } else if (cursor.visible) {
+    // ── Cursor is stationary at a target (just clicked or typing) ──
+    const clickEvents = events.filter(e => e.type === "click" || e.type === "type");
 
-      // Normalize click position using recording viewport, then map to content area
-      const contentX = (click.x / recordingWidth) * viewportWidth;
-      const contentY = (click.y / recordingHeight) * viewportHeight;
-      const normalizedX = (contentX / viewportWidth - 0.5) * 2;
-      const normalizedY = (contentY / viewportHeight - 0.5) * 2;
-      translateX = -normalizedX * (viewportWidth / 2) * (scale - 1) * 0.5;
-      translateY = -normalizedY * (viewportHeight / 2) * (scale - 1) * 0.5;
-      break;
-    } else if (currentMs >= clickMs && currentMs < zoomOutEnd) {
-      // Zooming OUT — overshoot-settle easing
-      const progress = interpolate(
-        currentMs,
-        [clickMs, zoomOutEnd],
-        [1, 0],
-        {
-          extrapolateLeft: "clamp",
-          extrapolateRight: "clamp",
-          easing: Easing.bezier(0.34, 1.56, 0.64, 1), // Overshoot settle
+    for (let i = clickEvents.length - 1; i >= 0; i--) {
+      const evt = clickEvents[i];
+      if (evt.timestamp <= currentMs) {
+        const targetScale = evt.type === "type" ? FORM_SCALE : CLICK_SCALE;
+
+        if (evt.type === "type" && evt.typingDuration) {
+          // ── Typing event: stay zoomed during entire typing duration ──
+          const typingEnd = evt.timestamp + evt.typingDuration;
+          const dwellEnd = typingEnd + ZOOM_DWELL_MS; // 1s pause after typing
+
+          if (currentMs < dwellEnd) {
+            // Still typing or in post-typing dwell — stay zoomed
+            scale = targetScale;
+            zoomCenterX = mapX(evt.x);
+            zoomCenterY = mapY(evt.y);
+          } else {
+            // Dwell done — zoom out only if next target isn't close
+            if (cursor.nextTargetIsClose) {
+              // Next field is nearby — stay zoomed, don't zoom out
+              scale = targetScale;
+              zoomCenterX = mapX(evt.x);
+              zoomCenterY = mapY(evt.y);
+            } else {
+              const zoomOutEnd = dwellEnd + ZOOM_OUT_MS;
+              const progress = interpolate(
+                currentMs,
+                [dwellEnd, zoomOutEnd],
+                [1, 0],
+                { extrapolateLeft: "clamp", extrapolateRight: "clamp", easing: Easing.out(Easing.cubic) }
+              );
+              scale = MIN_SCALE + (targetScale - MIN_SCALE) * progress;
+              zoomCenterX = mapX(evt.x);
+              zoomCenterY = mapY(evt.y);
+            }
+          }
+        } else {
+          // ── Click event: dwell then zoom out ──
+          const dwellEnd = evt.timestamp + ZOOM_DWELL_MS;
+
+          if (currentMs < dwellEnd) {
+            scale = targetScale;
+            zoomCenterX = mapX(evt.x);
+            zoomCenterY = mapY(evt.y);
+          } else {
+            // Dwell done — zoom out only if next target isn't close
+            if (cursor.nextTargetIsClose) {
+              // Next field is nearby — stay zoomed, don't zoom out
+              scale = targetScale;
+              zoomCenterX = mapX(evt.x);
+              zoomCenterY = mapY(evt.y);
+            } else {
+              const zoomOutEnd = dwellEnd + ZOOM_OUT_MS;
+              const progress = interpolate(
+                currentMs,
+                [dwellEnd, zoomOutEnd],
+                [1, 0],
+                { extrapolateLeft: "clamp", extrapolateRight: "clamp", easing: Easing.out(Easing.cubic) }
+              );
+              scale = MIN_SCALE + (targetScale - MIN_SCALE) * progress;
+              zoomCenterX = mapX(evt.x);
+              zoomCenterY = mapY(evt.y);
+            }
+          }
         }
-      );
-      scale = MIN_SCALE + (MAX_SCALE - MIN_SCALE) * progress;
-
-      const contentX = (click.x / recordingWidth) * viewportWidth;
-      const contentY = (click.y / recordingHeight) * viewportHeight;
-      const normalizedX = (contentX / viewportWidth - 0.5) * 2;
-      const normalizedY = (contentY / viewportHeight - 0.5) * 2;
-      translateX = -normalizedX * (viewportWidth / 2) * (scale - 1) * 0.5;
-      translateY = -normalizedY * (viewportHeight / 2) * (scale - 1) * 0.5;
-      break;
+        break; // only process the most recent action
+      }
     }
   }
 
-  // Clamp scale
-  scale = Math.max(MIN_SCALE, Math.min(MAX_SCALE, scale));
+  scale = Math.max(MIN_SCALE, Math.min(FORM_SCALE, scale));
+
+  // ── Zoom motion blur (lightweight) ────────────────────────────
+  // Estimate blur from approach/dwell progress without extra computation.
+  // Blur is strongest at the START of zoom transitions (fast movement).
+  let motionBlur = 0;
+  if (cursor.approaching) {
+    // Zoom-in: blur strongest at start of approach, fades as it settles
+    const speed = cursor.approachProgress < 0.3 ? (0.3 - cursor.approachProgress) / 0.3 : 0;
+    motionBlur = speed * 2.5;
+  } else if (cursor.visible && scale > MIN_SCALE + 0.05) {
+    // Check if we're in the zoom-out phase (scale decreasing toward 1.0)
+    // Approximate by checking if scale is close to MIN_SCALE
+    const distFromMin = (scale - MIN_SCALE) / (CLICK_SCALE - MIN_SCALE);
+    if (distFromMin < 0.3) {
+      motionBlur = (0.3 - distFromMin) / 0.3 * 2.0;
+    }
+  }
+
+  // Calculate transform: zoom toward the target point
+  const translateX = (1 - scale) * zoomCenterX;
+  const translateY = (1 - scale) * zoomCenterY;
 
   return (
     <div
@@ -118,11 +185,12 @@ export const ZoomTransform: React.FC<ZoomTransformProps> = ({
     >
       <div
         style={{
-          transform: `scale(${scale}) translate(${translateX}px, ${translateY}px)`,
-          transformOrigin: "center center",
+          transform: `scale(${scale}) translate(${translateX / scale}px, ${translateY / scale}px)`,
+          transformOrigin: "0 0",
           width: "100%",
           height: "100%",
           willChange: "transform",
+          filter: motionBlur > 0.15 ? `blur(${motionBlur.toFixed(1)}px)` : "none",
         }}
       >
         {children}
