@@ -5,6 +5,7 @@ export interface ClickEvent {
   label?: string;
   type?: "click" | "type" | "navigate" | "scroll" | "screenshot";
   typingDuration?: number; // ms the typing takes (for zoom to stay during typing)
+  causedNavigation?: boolean; // true if this click triggered a page redirect
 }
 
 /**

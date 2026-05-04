@@ -565,7 +565,7 @@ async function recordingPass(
           } catch {
             // networkidle can timeout on pages with persistent connections
           }
-          await page.waitForTimeout(1000);
+          await page.waitForTimeout(500);
           consumeWaypoint();
           activitySegments.push({ startMs: navStart, endMs: Date.now() - startTime, label: `navigate: ${step.url}` });
           break;
@@ -574,58 +574,69 @@ async function recordingPass(
         case "click": {
           const target = step.description || step.selector;
           if (!target) break;
-          const wp = consumeWaypoint();
-          if (wp) {
-            // Verify cached coordinate still matches the expected element
-            let clickX = wp.x;
-            let clickY = wp.y;
-            const verify = await timedVerify(target, { x: wp.x, y: wp.y });
-            if (!verify.matches) {
-              if (verify.newCoord) {
-                clickX = verify.newCoord.x;
-                clickY = verify.newCoord.y;
-                console.log(`[Recording] Coord drift detected for "${target}", re-resolved to (${clickX}, ${clickY})`);
-                // Update the retimed waypoint so cursor + zoom follow the corrected position
-                const lastRetimed = retimedWaypoints[retimedWaypoints.length - 1];
-                if (lastRetimed) {
-                  lastRetimed.x = clickX;
-                  lastRetimed.y = clickY;
-                }
-              } else {
-                console.warn(`[Recording] Verify failed and re-resolve failed for "${target}", clicking cached coord anyway`);
-              }
-            }
-
-            // ── ACTIVITY START: cursor movement + click ──
-            const clickActivityStart = Date.now() - startTime;
-
-            // Move cursor to target position
-            await page.mouse.move(clickX, clickY, { steps: 20 });
-            await page.waitForTimeout(200);
-            // Click at the (possibly corrected) position
-            const urlBefore = page.url();
-            await page.mouse.click(clickX, clickY);
-            // If page navigated, wait for it to fully load
-            const urlAfter = page.url();
-            if (urlBefore !== urlAfter) {
-              console.log(`[Recording] Page navigated after click, waiting for load...`);
-              try {
-                await page.waitForLoadState("networkidle", { timeout: 10000 });
-              } catch {
-                // networkidle can timeout on pages with persistent connections
-                await page.waitForLoadState("domcontentloaded", { timeout: 5000 });
-              }
-              await page.waitForTimeout(500);
-            } else {
-              await page.waitForTimeout(500);
-            }
-            // 1s pause after click action completes
-            await page.waitForTimeout(1000);
-
-            // ── ACTIVITY END ──
-            activitySegments.push({ startMs: clickActivityStart, endMs: Date.now() - startTime, label: `click: ${target}` });
-          } else {
+          // Peek at the scout waypoint for its coordinates (don't timestamp yet)
+          const clickWpIdx = waypointIdx;
+          if (clickWpIdx >= waypoints.length) {
             console.warn(`[Recording] No waypoint for click: ${target}, skipping`);
+            break;
+          }
+          const clickScoutWp = waypoints[clickWpIdx];
+
+          // Verify cached coordinate still matches the expected element
+          let clickX = clickScoutWp.x;
+          let clickY = clickScoutWp.y;
+          const verify = await timedVerify(target, { x: clickScoutWp.x, y: clickScoutWp.y });
+          if (!verify.matches && verify.newCoord) {
+            clickX = verify.newCoord.x;
+            clickY = verify.newCoord.y;
+            console.log(`[Recording] Coord drift detected for "${target}", re-resolved to (${clickX}, ${clickY})`);
+          }
+
+          // NOW consume the waypoint — timestamp matches the visible action start
+          consumeWaypoint();
+          const lastRetimed = retimedWaypoints[retimedWaypoints.length - 1];
+          if (lastRetimed) {
+            lastRetimed.x = clickX;
+            lastRetimed.y = clickY;
+          }
+
+          // ── ACTIVITY START: cursor movement + click ──
+          const clickActivityStart = Date.now() - startTime;
+
+          // Move cursor to target position
+          await page.mouse.move(clickX, clickY, { steps: 15 });
+          await page.waitForTimeout(100);
+          // Click at the (possibly corrected) position
+          const urlBefore = page.url();
+          await page.mouse.click(clickX, clickY);
+          // Brief pause so the click visual registers in the recording
+          await page.waitForTimeout(500);
+
+          // ── ACTIVITY END (click itself) ──
+          activitySegments.push({ startMs: clickActivityStart, endMs: Date.now() - startTime, label: `click: ${target}` });
+
+          // Now wait for any page navigation (this is DEAD TIME the trimmer will cut)
+          await page.waitForTimeout(500);
+          const urlAfter = page.url();
+          if (urlBefore !== urlAfter) {
+            console.log(`[Recording] Page navigated after click: ${urlBefore} → ${urlAfter}`);
+            // Mark this event as causing navigation (used by cursor path for zoom decisions)
+            const navRetimed = retimedWaypoints[retimedWaypoints.length - 1];
+            if (navRetimed) {
+              (navRetimed as any).causedNavigation = true;
+            }
+            try {
+              await page.waitForLoadState("networkidle", { timeout: 10000 });
+            } catch {
+              await page.waitForLoadState("domcontentloaded", { timeout: 5000 });
+            }
+            // Brief settle after page load — new activity segment for the loaded page
+            await page.waitForTimeout(200);
+            const pageLoadedStart = Date.now() - startTime;
+            await page.waitForTimeout(800);
+            activitySegments.push({ startMs: pageLoadedStart, endMs: Date.now() - startTime, label: `page-loaded: ${urlAfter}` });
+          } else {
+            await page.waitForTimeout(200);
           }
           break;
         }
@@ -686,49 +697,52 @@ async function recordingPass(
         case "type": {
           const typeTarget = step.description || step.selector;
           if (!typeTarget) break;
-          const typeWp = consumeWaypoint();
-          if (typeWp) {
-            // Verify cached coordinate still matches the expected element
-            let typeClickX = typeWp.x;
-            let typeClickY = typeWp.y;
-            const typeVerify = await timedVerify(typeTarget, { x: typeWp.x, y: typeWp.y });
-            if (!typeVerify.matches) {
-              if (typeVerify.newCoord) {
-                typeClickX = typeVerify.newCoord.x;
-                typeClickY = typeVerify.newCoord.y;
-                console.log(`[Recording] Coord drift detected for "${typeTarget}", re-resolved to (${typeClickX}, ${typeClickY})`);
-                const lastRetimed = retimedWaypoints[retimedWaypoints.length - 1];
-                if (lastRetimed) {
-                  lastRetimed.x = typeClickX;
-                  lastRetimed.y = typeClickY;
-                }
-              } else {
-                console.warn(`[Recording] Verify failed and re-resolve failed for "${typeTarget}", clicking cached coord anyway`);
-              }
-            }
-
-            // ── ACTIVITY START: cursor move + focus + type ──
-            const typeActivityStart = Date.now() - startTime;
-
-            // Move cursor to input position
-            await page.mouse.move(typeClickX, typeClickY, { steps: 20 });
-            await page.waitForTimeout(150);
-            // Click to focus the input
-            await page.mouse.click(typeClickX, typeClickY);
-            await page.waitForTimeout(100);
-            // Clear and type using keyboard (no locator needed)
-            await page.keyboard.press("Control+a");
-            await page.keyboard.press("Backspace");
-            if (step.value) {
-              await page.keyboard.type(step.value, { delay: 50 });
-            }
-            await page.waitForTimeout(300);
-            // 1s pause after type action completes
-            await page.waitForTimeout(1000);
-
-            // ── ACTIVITY END ──
-            activitySegments.push({ startMs: typeActivityStart, endMs: Date.now() - startTime, label: `type: ${typeTarget}` });
+          // Peek at the scout waypoint for coordinates (don't timestamp yet)
+          const typeWpIdx = waypointIdx;
+          if (typeWpIdx >= waypoints.length) {
+            console.warn(`[Recording] No waypoint for type: ${typeTarget}, skipping`);
+            break;
           }
+          const typeScoutWp = waypoints[typeWpIdx];
+
+          // Verify cached coordinate still matches the expected element
+          let typeClickX = typeScoutWp.x;
+          let typeClickY = typeScoutWp.y;
+          const typeVerify = await timedVerify(typeTarget, { x: typeScoutWp.x, y: typeScoutWp.y });
+          if (!typeVerify.matches && typeVerify.newCoord) {
+            typeClickX = typeVerify.newCoord.x;
+            typeClickY = typeVerify.newCoord.y;
+            console.log(`[Recording] Coord drift detected for "${typeTarget}", re-resolved to (${typeClickX}, ${typeClickY})`);
+          }
+
+          // NOW consume the waypoint — timestamp matches the visible action start
+          consumeWaypoint();
+          const typeLastRetimed = retimedWaypoints[retimedWaypoints.length - 1];
+          if (typeLastRetimed) {
+            typeLastRetimed.x = typeClickX;
+            typeLastRetimed.y = typeClickY;
+          }
+
+          // ── ACTIVITY START: cursor move + focus + type ──
+          const typeActivityStart = Date.now() - startTime;
+
+          // Move cursor to input position
+          await page.mouse.move(typeClickX, typeClickY, { steps: 15 });
+          await page.waitForTimeout(100);
+          // Click to focus the input
+          await page.mouse.click(typeClickX, typeClickY);
+          await page.waitForTimeout(100);
+          // Clear and type using keyboard (no locator needed)
+          await page.keyboard.press("Control+a");
+          await page.keyboard.press("Backspace");
+          if (step.value) {
+            await page.keyboard.type(step.value, { delay: 50 });
+          }
+          // Short pause after typing completes
+          await page.waitForTimeout(400);
+
+          // ── ACTIVITY END ──
+          activitySegments.push({ startMs: typeActivityStart, endMs: Date.now() - startTime, label: `type: ${typeTarget}` });
           break;
         }
 
@@ -806,6 +820,7 @@ export async function executeFlow(
     label: wp.label,
     type: wp.type,
     typingDuration: wp.typingDuration,
+    causedNavigation: (wp as any).causedNavigation || undefined,
   }));
 
   const eventLog: EventLog = {

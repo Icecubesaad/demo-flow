@@ -119,7 +119,7 @@ export const ZoomTransform: React.FC<ZoomTransformProps> = ({
           }
         } else {
           // ── Click event: dwell then zoom out ──
-          const dwellEnd = evt.timestamp + ZOOM_DWELL_MS; // 1.2s pause after click
+          const dwellEnd = evt.timestamp + ZOOM_DWELL_MS;
 
           if (currentMs < dwellEnd) {
             scale = targetScale;

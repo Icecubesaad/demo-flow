@@ -125,7 +125,27 @@ export function computeCursorState(
   const nextIdx = lastIdx + 1;
   if (nextIdx < targets.length) {
     const nextTarget = targets[nextIdx];
-    const moveStart = nextTarget.timestamp - CURSOR_MOVE_DURATION_MS;
+    const currentTarget = targets[lastIdx];
+
+    // Don't start moving to next target until the current action is complete.
+    // For type events, that means waiting until typing finishes.
+    const currentActionEnd = currentTarget.type === "type" && currentTarget.typingDuration
+      ? currentTarget.timestamp + currentTarget.typingDuration + 300 // +300ms settle after typing
+      : currentTarget.timestamp + 200; // +200ms settle after click
+
+    // Calculate available gap between current action end and next event
+    const availableGap = nextTarget.timestamp - currentActionEnd;
+
+    // Use the shorter of CURSOR_MOVE_DURATION_MS or the available gap (clamped to 200ms minimum)
+    // This ensures cursor approach fits within the visible video, even after trimming
+    const effectiveMoveDuration = Math.max(200, Math.min(CURSOR_MOVE_DURATION_MS, availableGap));
+
+    // The move starts effectiveMoveDuration before the next event,
+    // but NEVER before the current action finishes.
+    const moveStart = Math.max(
+      nextTarget.timestamp - effectiveMoveDuration,
+      currentActionEnd
+    );
 
     if (currentMs >= moveStart && currentMs < nextTarget.timestamp) {
       const fromX = mapX(targets[lastIdx].x);
@@ -142,21 +162,24 @@ export function computeCursorState(
       // Check if the target we're approaching is close to the one after it
       let approachingTargetIsClose = false;
       if (nextIdx + 1 < targets.length) {
-        // Calculate distance in RECORDING coords
         const distRecording = Math.sqrt(
           (targets[nextIdx + 1].x - nextTarget.x) ** 2 + 
           (targets[nextIdx + 1].y - nextTarget.y) ** 2
         );
-        approachingTargetIsClose = distRecording < CLOSE_TARGET_THRESHOLD_PX;
+        // If the approaching target caused a page navigation, next is on a different page
+        const approachCausedNav = nextTarget.causedNavigation === true;
+        approachingTargetIsClose = distRecording < CLOSE_TARGET_THRESHOLD_PX && !approachCausedNav;
       }
       // Check if the previous target (where we came from) was a type field
       const prevTargetType = targets[lastIdx].type as "click" | "type";
-      // Check if distance from previous target to current approaching target is close (in RECORDING coords)
+      // Check if distance from previous target to current approaching target is close
       const distFromPrevRecording = Math.sqrt(
         (nextTarget.x - targets[lastIdx].x) ** 2 + 
         (nextTarget.y - targets[lastIdx].y) ** 2
       );
-      const movedFromCloseTarget = distFromPrevRecording < CLOSE_TARGET_THRESHOLD_PX;
+      // If the previous target caused a page navigation, we came from a different page
+      const prevCausedNav = targets[lastIdx].causedNavigation === true;
+      const movedFromCloseTarget = distFromPrevRecording < CLOSE_TARGET_THRESHOLD_PX && !prevCausedNav;
       return {
         x, y,
         visible: true,
@@ -168,19 +191,21 @@ export function computeCursorState(
         typingDuration: nextTarget.typingDuration || 0,
         nextTargetIsClose: approachingTargetIsClose,
         currentTargetType: prevTargetType,
-        movedFromCloseTarget, // new field
+        movedFromCloseTarget,
       };
     }
   }
 
-  // Check if next target is close to current position (in RECORDING coords)
+  // Check if next target is close to current position
+  // If current target caused a page navigation, next target is on a different page — not close
   let nextTargetIsClose = false;
   if (nextIdx < targets.length) {
     const distRecording = Math.sqrt(
       (targets[nextIdx].x - targets[lastIdx].x) ** 2 + 
       (targets[nextIdx].y - targets[lastIdx].y) ** 2
     );
-    nextTargetIsClose = distRecording < CLOSE_TARGET_THRESHOLD_PX;
+    const currentCausedNav = targets[lastIdx].causedNavigation === true;
+    nextTargetIsClose = distRecording < CLOSE_TARGET_THRESHOLD_PX && !currentCausedNav;
   }
 
   // Cursor is stationary at the last target

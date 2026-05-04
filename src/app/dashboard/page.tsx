@@ -135,10 +135,10 @@ export default function Dashboard() {
       {/* Navbar */}
       <nav className="flex items-center justify-between px-8 py-5 border-b border-white/5 backdrop-blur-md relative z-10">
         <Link href="/" className="flex items-center gap-3 group">
-          <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-purple-500 to-blue-500 flex items-center justify-center font-bold text-lg shadow-[0_0_20px_rgba(168,85,247,0.4)] group-hover:shadow-[0_0_30px_rgba(168,85,247,0.6)] transition-all">
+          <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-purple-500 via-indigo-500 to-blue-500 flex items-center justify-center font-heading font-bold text-lg shadow-[0_0_20px_rgba(99,102,241,0.4)] group-hover:shadow-[0_0_30px_rgba(99,102,241,0.6)] transition-all">
             DF
           </div>
-          <span className="font-bold text-xl tracking-tight bg-clip-text text-transparent bg-gradient-to-r from-white to-white/70">
+          <span className="font-heading font-bold text-xl tracking-tight bg-clip-text text-transparent bg-gradient-to-r from-white to-white/70">
             DemoFlow AI
           </span>
         </Link>
@@ -147,13 +147,13 @@ export default function Dashboard() {
         </Badge>
       </nav>
 
-      <main className="flex-1 max-w-4xl mx-auto w-full px-6 py-16 relative z-10">
-        <div className="text-center mb-12">
-          <h1 className="text-4xl md:text-5xl font-extrabold mb-4 tracking-tight">
-            Create Demos at <span className="bg-clip-text text-transparent bg-gradient-to-r from-purple-400 to-blue-400">Software Speed</span>
+      <main className="flex-1 max-w-3xl mx-auto w-full px-6 flex flex-col justify-center relative z-10 min-h-[calc(100vh-100px)] py-8">
+        <div className="text-center mb-10">
+          <h1 className="font-heading text-4xl md:text-5xl font-extrabold mb-4 tracking-tight">
+            Generate a <span className="bg-clip-text text-transparent bg-gradient-to-r from-purple-400 via-indigo-400 to-blue-400">Cinematic Demo</span>
           </h1>
-          <p className="text-lg text-zinc-400 max-w-2xl mx-auto">
-            Give us a URL and a prompt. We'll autonomously navigate the site, record the flow, and render a cinematic video with motion blur in under a minute.
+          <p className="font-sans text-base md:text-lg text-zinc-400 max-w-xl mx-auto leading-relaxed">
+            Enter a URL and describe the flow. We handle the automation, recording, and rendering.
           </p>
         </div>
 
@@ -262,7 +262,7 @@ export default function Dashboard() {
             <Button
               onClick={handleGenerate}
               disabled={loading || !url || !description}
-              className="w-full h-14 text-lg font-bold rounded-xl bg-gradient-to-r from-purple-600 to-blue-600 hover:from-purple-500 hover:to-blue-500 disabled:opacity-50 transition-all shadow-[0_0_30px_rgba(168,85,247,0.3)] hover:shadow-[0_0_40px_rgba(168,85,247,0.5)] border-0"
+              className="w-full h-14 font-heading text-lg font-bold rounded-xl bg-gradient-to-r from-purple-600 via-indigo-600 to-blue-600 hover:from-purple-500 hover:via-indigo-500 hover:to-blue-500 disabled:opacity-50 transition-all shadow-[0_0_30px_rgba(99,102,241,0.3)] hover:shadow-[0_0_40px_rgba(99,102,241,0.5)] border-0"
             >
               {loading ? (
                 <div className="flex items-center gap-3">
@@ -338,34 +338,49 @@ export default function Dashboard() {
 
             {/* Success Preview */}
             {job.status === "complete" && job.videoUrl && (
-              <div className="space-y-6 animate-in zoom-in-95 duration-500">
-                <div className="text-center space-y-2">
-                  <div className="inline-flex items-center justify-center w-12 h-12 rounded-full bg-green-500/20 text-green-400 mb-2">
-                    <svg className="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
+              <div className="space-y-8 animate-in zoom-in-95 duration-700">
+                <div className="text-center space-y-3">
+                  <div className="inline-flex items-center justify-center w-16 h-16 rounded-full bg-gradient-to-br from-green-400/20 to-emerald-600/20 text-emerald-400 shadow-[0_0_30px_rgba(52,211,153,0.2)] mb-2">
+                    <svg className="w-8 h-8" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" />
                     </svg>
                   </div>
-                  <h3 className="text-2xl font-bold text-white">Your Demo is Ready</h3>
-                  <p className="text-zinc-400 text-sm">Cinematic effects and motion blur applied.</p>
+                  <h3 className="font-heading text-3xl font-extrabold text-white tracking-tight">Your Demo is Ready</h3>
+                  <p className="font-sans text-zinc-400 text-base max-w-md mx-auto">Cinematic effects, smooth zooms, and motion blur applied automatically.</p>
                 </div>
                 
-                <div className="relative rounded-2xl overflow-hidden border border-white/10 shadow-2xl bg-black aspect-video group">
-                  <video 
-                    src={job.videoUrl} 
-                    controls 
-                    autoPlay 
-                    loop 
-                    muted 
-                    className="w-full h-full object-cover"
-                  />
-                  <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none" />
+                {/* Modern Video Player Wrapper */}
+                <div className="relative rounded-2xl overflow-hidden shadow-[0_30px_80px_rgba(0,0,0,0.6),0_0_40px_rgba(99,102,241,0.2)] border border-white/10 bg-[#0f0f13] group transition-all duration-500 hover:shadow-[0_30px_90px_rgba(0,0,0,0.7),0_0_60px_rgba(99,102,241,0.3)]">
+                  {/* macOS style Title Bar */}
+                  <div className="h-10 bg-white/[0.03] border-b border-white/5 flex items-center px-4 backdrop-blur-xl relative z-20">
+                    <div className="flex gap-2">
+                      <div className="w-3 h-3 rounded-full bg-[#FF5F57] shadow-sm shadow-[#FF5F57]/50" />
+                      <div className="w-3 h-3 rounded-full bg-[#FEBC2E] shadow-sm shadow-[#FEBC2E]/50" />
+                      <div className="w-3 h-3 rounded-full bg-[#28C840] shadow-sm shadow-[#28C840]/50" />
+                    </div>
+                    <span className="absolute left-1/2 -translate-x-1/2 text-xs font-mono text-zinc-500">
+                      demo_flow_final.mp4
+                    </span>
+                  </div>
+                  {/* Video Content */}
+                  <div className="aspect-video relative bg-black">
+                    <video 
+                      src={`${job.videoUrl}#t=10`} 
+                      controls 
+                      autoPlay 
+                      loop 
+                      muted 
+                      className="w-full h-full object-contain"
+                    />
+                    <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-500 pointer-events-none" />
+                  </div>
                 </div>
 
-                <div className="flex justify-center">
+                <div className="flex justify-center pt-4">
                   <a
                     href={job.videoUrl}
                     download
-                    className="inline-flex items-center gap-3 px-8 py-4 rounded-xl bg-white text-black hover:bg-zinc-200 transition-all font-bold text-lg shadow-xl hover:scale-105 active:scale-95"
+                    className="inline-flex items-center gap-3 px-8 py-4 rounded-xl bg-gradient-to-r from-white to-zinc-200 text-black hover:scale-105 active:scale-95 transition-all font-heading font-bold text-lg shadow-[0_0_30px_rgba(255,255,255,0.3)] hover:shadow-[0_0_40px_rgba(255,255,255,0.5)]"
                   >
                     <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />

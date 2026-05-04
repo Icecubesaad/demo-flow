@@ -20,7 +20,7 @@ interface Segment {
   end: number;   // seconds in original video
 }
 
-const BUFFER_BEFORE = 0.5;  // seconds to keep before each activity
+const BUFFER_BEFORE = 1.0;  // must cover CURSOR_MOVE_DURATION_MS (700ms) so cursor approach is visible
 const BUFFER_AFTER = 0.5;   // seconds to keep after each activity
 const MIN_GAP_TO_TRIM = 1.5; // only trim gaps longer than this (seconds)
 
@@ -220,9 +220,25 @@ export async function trimDeadTime(
   const trimmedDuration = keepSegments.reduce((sum, s) => sum + (s.end - s.start), 0);
   const savedTime = originalDuration - trimmedDuration;
 
+  console.log(`[Trim] ═══════════════════════════════════════════`);
   console.log(`[Trim] Original: ${originalDuration.toFixed(1)}s → Trimmed: ${trimmedDuration.toFixed(1)}s (saved ${savedTime.toFixed(1)}s)`);
-  console.log(`[Trim] Activity segments: ${eventLog.activitySegments.length}`);
-  console.log(`[Trim] Keep segments: ${keepSegments.map((s) => `[${s.start.toFixed(1)}s-${s.end.toFixed(1)}s]`).join(", ")}`);
+  console.log(`[Trim] ─── Activity Segments (${eventLog.activitySegments.length}) ───`);
+  for (const seg of eventLog.activitySegments) {
+    console.log(`[Trim]   [${(seg.startMs/1000).toFixed(1)}s - ${(seg.endMs/1000).toFixed(1)}s] (${((seg.endMs-seg.startMs)/1000).toFixed(1)}s) ${seg.label}`);
+  }
+  console.log(`[Trim] ─── Keep Segments (${keepSegments.length}) ───`);
+  for (let i = 0; i < keepSegments.length; i++) {
+    const s = keepSegments[i];
+    console.log(`[Trim]   Segment ${i}: [${s.start.toFixed(1)}s - ${s.end.toFixed(1)}s] (${(s.end-s.start).toFixed(1)}s)`);
+    if (i < keepSegments.length - 1) {
+      const gap = keepSegments[i+1].start - s.end;
+      console.log(`[Trim]     → GAP: ${gap.toFixed(1)}s (TRIMMED)`);
+    }
+  }
+  console.log(`[Trim] ─── Original Events ───`);
+  for (const evt of eventLog.events) {
+    console.log(`[Trim]   ${evt.type} "${evt.label}" @ ${(evt.timestamp/1000).toFixed(2)}s (${evt.x},${evt.y})${evt.typingDuration ? ` typing:${evt.typingDuration}ms` : ''}${evt.causedNavigation ? ' [NAV]' : ''}`);
+  }
 
   // If there's less than 2s of dead time, skip trimming
   if (savedTime < 2.0) {
@@ -243,6 +259,14 @@ export async function trimDeadTime(
     duration: Math.round(trimmedDuration * 1000),
     activitySegments: trimmedActivitySegments,
   };
+
+  console.log(`[Trim] ─── Remapped Events (trimmed timeline) ───`);
+  for (let i = 0; i < trimmedEvents.length; i++) {
+    const orig = eventLog.events[i];
+    const remapped = trimmedEvents[i];
+    console.log(`[Trim]   ${remapped.type} "${remapped.label}" ${(orig.timestamp/1000).toFixed(2)}s → ${(remapped.timestamp/1000).toFixed(2)}s (${remapped.x},${remapped.y})${remapped.causedNavigation ? ' [NAV]' : ''}`);
+  }
+  console.log(`[Trim] ═══════════════════════════════════════════`);
 
   console.log(`[Trim] Complete: ${trimmedPath}`);
   return { trimmedVideoPath: trimmedPath, trimmedEventLog };
