@@ -2,6 +2,7 @@ import OpenAI from "openai";
 import sharp from "sharp";
 import type { Page } from "playwright";
 import { trackOpenAICall } from "@/lib/cost-tracker";
+import { getAccessibilityTree, matchA11yNode } from "@/lib/a11y-tree";
 
 // ─── Types ──────────────────────────────────────────────────────────
 
@@ -29,23 +30,15 @@ interface ElementHint {
 
 // ─── Model selection ────────────────────────────────────────────────
 
-const MODEL_TIER = process.env.DEMOFLOW_MODEL_TIER ?? "mini";
-
 function isOpenRouter(): boolean {
   return !process.env.OPENAI_API_KEY && !!process.env.OPENROUTER_API_KEY;
 }
 
 function getModelId(): string {
+  const envModel = process.env.DEMOFLOW_VISION_MODEL;
+  if (envModel) return envModel;
   const prefix = isOpenRouter() ? "openai/" : "";
-  switch (MODEL_TIER) {
-    case "full":
-      return `${prefix}gpt-4.1`;
-    case "sonnet":
-      throw new Error("sonnet tier not implemented yet");
-    case "mini":
-    default:
-      return `${prefix}gpt-4.1-mini`;
-  }
+  return `${prefix}gpt-4.1-mini`;
 }
 
 // ─── Prompt templates ───────────────────────────────────────────────
@@ -321,6 +314,26 @@ export async function resolveElementWithVision(
   description: string,
   opts?: { previousFailure?: string }
 ): Promise<VisionResolveResult | null> {
+  // 0. A11y-tree-first: cheap deterministic match before any vision call.
+  // Skipped on retries (when previousFailure is set) so we don't return the
+  // same wrong element a second time.
+  if (!opts?.previousFailure && process.env.DEMOFLOW_A11Y_DISABLE !== "1") {
+    try {
+      const nodes = await getAccessibilityTree(page);
+      const match = matchA11yNode(description, nodes);
+      if (match && match.visible) {
+        const x = Math.round(match.bbox.x + match.bbox.width / 2);
+        const y = Math.round(match.bbox.y + match.bbox.height / 2);
+        console.log(
+          `[Resolver] A11y match "${description}" → ${match.role}/"${match.name}" @ (${x}, ${y})`
+        );
+        return { x, y, confidence: 0.95, reasoning: `a11y match: ${match.role}/${match.name}` };
+      }
+    } catch (err) {
+      console.warn(`[Resolver] A11y tree extraction failed: ${err instanceof Error ? err.message : err}`);
+    }
+  }
+
   const apiKey = process.env.OPENAI_API_KEY || process.env.OPENROUTER_API_KEY;
   if (!apiKey) {
     console.warn("[Vision] No API key set (OPENAI_API_KEY or OPENROUTER_API_KEY), skipping vision resolution");

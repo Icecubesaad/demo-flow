@@ -4,7 +4,7 @@ import {
   useCurrentFrame,
   Easing,
 } from "remotion";
-import { ClickEvent } from "../types";
+import { ActivitySegment, ClickEvent } from "../types";
 import { computeCursorState } from "../lib/cursorPath";
 
 interface ZoomTransformProps {
@@ -14,6 +14,7 @@ interface ZoomTransformProps {
   viewportHeight: number;
   recordingWidth: number;
   recordingHeight: number;
+  activitySegments?: ActivitySegment[];
   children: React.ReactNode;
 }
 
@@ -31,6 +32,7 @@ export const ZoomTransform: React.FC<ZoomTransformProps> = ({
   viewportHeight,
   recordingWidth,
   recordingHeight,
+  activitySegments,
   children,
 }) => {
   const frame = useCurrentFrame();
@@ -49,7 +51,37 @@ export const ZoomTransform: React.FC<ZoomTransformProps> = ({
   let zoomCenterX = viewportWidth / 2;
   let zoomCenterY = viewportHeight / 2;
 
-  if (cursor.approaching) {
+  // ── Page transition zoom (click that caused navigation) ──
+  const clickEvents = events.filter(e => e.type === "click" || e.type === "type" || e.type === "highlight");
+  const lastEvent = clickEvents.length > 0
+    ? clickEvents.slice().reverse().find(e => e.timestamp <= currentMs)
+    : undefined;
+
+  if (lastEvent?.causedNavigation) {
+    const t = currentMs - lastEvent.timestamp;
+    if (t < 300) {
+      // Phase 1: existing click zoom (handled below)
+    } else if (t < 800) {
+      scale = interpolate(t, [300, 800], [CLICK_SCALE, 0.9], {
+        easing: Easing.inOut(Easing.cubic),
+        extrapolateLeft: "clamp",
+        extrapolateRight: "clamp",
+      });
+      zoomCenterX = viewportWidth / 2;
+      zoomCenterY = viewportHeight / 2;
+    } else if (t < 1200) {
+      scale = interpolate(t, [800, 1200], [0.9, 1.0], {
+        easing: Easing.out(Easing.cubic),
+        extrapolateLeft: "clamp",
+        extrapolateRight: "clamp",
+      });
+      zoomCenterX = viewportWidth / 2;
+      zoomCenterY = viewportHeight / 2;
+    }
+    // After 1200ms, scale returns to MIN_SCALE (1.0) naturally
+  }
+
+  if (cursor.approaching && !(lastEvent?.causedNavigation && currentMs - lastEvent.timestamp < 1200)) {
     // ── Cursor is moving toward a target ──
     const targetScale = cursor.isTypeTarget ? FORM_SCALE : CLICK_SCALE;
 
@@ -57,13 +89,13 @@ export const ZoomTransform: React.FC<ZoomTransformProps> = ({
       // Moving from a nearby target (e.g. email → password field)
       // → Stay zoomed, LINEARLY pan the zoom center from previous target to next target
       // Also interpolate scale if the two targets have different zoom levels
-      const clickEvents = events.filter(e => e.type === "click" || e.type === "type");
+      const clickEvents = events.filter(e => e.type === "click" || e.type === "type" || e.type === "highlight");
       // Find the last event before the current approaching target
       for (let i = clickEvents.length - 1; i >= 0; i--) {
         if (clickEvents[i].timestamp <= currentMs) {
           const prevTargetX = mapX(clickEvents[i].x);
           const prevTargetY = mapY(clickEvents[i].y);
-          const prevScale = clickEvents[i].type === "type" ? FORM_SCALE : CLICK_SCALE;
+          const prevScale = clickEvents[i].type === "type" ? FORM_SCALE : (clickEvents[i].type === "highlight" ? CLICK_SCALE : CLICK_SCALE);
           
           // Interpolate both position AND scale
           zoomCenterX = interpolate(cursor.approachProgress, [0, 1], [prevTargetX, cursor.targetX]);
@@ -79,13 +111,14 @@ export const ZoomTransform: React.FC<ZoomTransformProps> = ({
       zoomCenterY = cursor.targetY;
     }
   } else if (cursor.visible) {
-    // ── Cursor is stationary at a target (just clicked or typing) ──
-    const clickEvents = events.filter(e => e.type === "click" || e.type === "type");
+    // ── Cursor is stationary at a target (just clicked, typing, or highlighting) ──
+    const clickEvents = events.filter(e => e.type === "click" || e.type === "type" || e.type === "highlight");
 
     for (let i = clickEvents.length - 1; i >= 0; i--) {
       const evt = clickEvents[i];
       if (evt.timestamp <= currentMs) {
         const targetScale = evt.type === "type" ? FORM_SCALE : CLICK_SCALE;
+        const dwellMs = evt.type === "highlight" && evt.duration ? evt.duration : ZOOM_DWELL_MS;
 
         if (evt.type === "type" && evt.typingDuration) {
           // ── Typing event: stay zoomed during entire typing duration ──
@@ -118,8 +151,8 @@ export const ZoomTransform: React.FC<ZoomTransformProps> = ({
             }
           }
         } else {
-          // ── Click event: dwell then zoom out ──
-          const dwellEnd = evt.timestamp + ZOOM_DWELL_MS;
+          // ── Click or highlight event: dwell then zoom out ──
+          const dwellEnd = evt.timestamp + dwellMs;
 
           if (currentMs < dwellEnd) {
             scale = targetScale;
@@ -148,6 +181,32 @@ export const ZoomTransform: React.FC<ZoomTransformProps> = ({
         }
         break; // only process the most recent action
       }
+    }
+  }
+
+  // ── Zoom-hold during streaming / waitFor activity segments ──
+  const currentActivity = activitySegments?.find(
+    (s) => currentMs >= s.startMs && currentMs <= s.endMs
+  );
+  if (
+    currentActivity &&
+    (currentActivity.label.startsWith("waitFor") || currentActivity.label.startsWith("streaming"))
+  ) {
+    const focus = events
+      .filter(
+        (e) =>
+          e.timestamp <= currentActivity.startMs &&
+          (e.type === "click" || e.type === "type" || e.type === "highlight")
+      )
+      .sort((a, b) => b.timestamp - a.timestamp)[0];
+    if (focus) {
+      scale = focus.type === "type" ? FORM_SCALE : CLICK_SCALE;
+      zoomCenterX = mapX(focus.x);
+      zoomCenterY = mapY(focus.y);
+      const progress =
+        (currentMs - currentActivity.startMs) /
+        Math.max(1, currentActivity.endMs - currentActivity.startMs);
+      zoomCenterY += progress * 100;
     }
   }
 

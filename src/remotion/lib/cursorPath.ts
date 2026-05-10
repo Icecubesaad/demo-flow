@@ -17,7 +17,7 @@ export interface CursorState {
   isTypeTarget: boolean; // target is a type event (zoom should stay longer)
   typingDuration: number; // ms of typing (for zoom to persist)
   nextTargetIsClose: boolean; // next target is nearby — don't zoom out
-  currentTargetType: "click" | "type" | null; // type of the current stationary target
+  currentTargetType: "click" | "type" | "highlight" | null; // type of the current stationary target
   movedFromCloseTarget: boolean; // cursor moved from a nearby previous target — stay zoomed
 }
 
@@ -39,9 +39,9 @@ export function computeCursorState(
   const mapX = (x: number) => (x / recordingWidth) * viewportWidth;
   const mapY = (y: number) => (y / recordingHeight) * viewportHeight;
 
-  // Only click/type events have meaningful cursor positions
+  // Only click/type/highlight/hover events have meaningful cursor positions
   const targets = events.filter(
-    (e) => e.type === "click" || e.type === "type"
+    (e) => e.type === "click" || e.type === "type" || e.type === "highlight" || e.type === "hover"
   );
 
   const defaultState: CursorState = {
@@ -171,7 +171,7 @@ export function computeCursorState(
         approachingTargetIsClose = distRecording < CLOSE_TARGET_THRESHOLD_PX && !approachCausedNav;
       }
       // Check if the previous target (where we came from) was a type field
-      const prevTargetType = targets[lastIdx].type as "click" | "type";
+      const prevTargetType = targets[lastIdx].type as "click" | "type" | "highlight";
       // Check if distance from previous target to current approaching target is close
       const distFromPrevRecording = Math.sqrt(
         (nextTarget.x - targets[lastIdx].x) ** 2 + 
@@ -220,7 +220,7 @@ export function computeCursorState(
     isTypeTarget: lastIdx >= 0 ? targets[lastIdx].type === "type" : false,
     typingDuration: lastIdx >= 0 ? targets[lastIdx].typingDuration || 0 : 0,
     nextTargetIsClose,
-    currentTargetType: lastIdx >= 0 ? (targets[lastIdx].type as "click" | "type") : null,
+    currentTargetType: lastIdx >= 0 ? (targets[lastIdx].type as "click" | "type" | "highlight") : null,
     movedFromCloseTarget: false, // stationary — not moving from anywhere
   };
 }

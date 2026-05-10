@@ -4,76 +4,121 @@ import fs from "fs";
 import { EventLog, ClickEvent, ActivitySegment } from "@/remotion/types";
 
 /**
- * Dead-time trimmer v2.
+ * Dead-time trimmer v3 — speed-ramp edition.
  *
  * Uses the activity segments recorded during the recording pass to know
- * exactly when visible things happen (page transitions, typing, scrolling,
- * cursor movements). Only trims the gaps BETWEEN activity segments — the
- * dead time where the AI was thinking or verifying coordinates.
+ * exactly when visible things happen. Instead of cutting gaps completely,
+ * gaps are kept but speed-ramped 4× for cinematic pacing.
  *
- * Each activity segment already has a 0.5-1s buffer built into it from
- * the recording pass (the waitForTimeout calls after each action).
+ * Each activity segment has adaptive buffers based on action type.
  */
 
 interface Segment {
   start: number; // seconds in original video
   end: number;   // seconds in original video
+  type: "keep" | "gap";
 }
 
-const BUFFER_BEFORE = 1.0;  // must cover CURSOR_MOVE_DURATION_MS (700ms) so cursor approach is visible
-const BUFFER_AFTER = 0.5;   // seconds to keep after each activity
-const MIN_GAP_TO_TRIM = 1.5; // only trim gaps longer than this (seconds)
+const MIN_GAP_TO_TRIM = 1.5;   // only speed-ramp gaps longer than this (seconds)
+const GAP_SPEED_FACTOR = 4;      // gaps play at 4× speed
+const MIN_SEGMENT_DURATION = 2.0; // minimum keep segment duration in seconds
+
+function bufferAfter(label: string): number {
+  if (label.startsWith("page-loaded") || label.startsWith("navigate")) return 1.5;
+  if (label.startsWith("waitFor")) return 1.0;
+  if (label.startsWith("type")) return 0.6;
+  if (label.startsWith("click")) return 0.3;
+  return 0.5;
+}
+
+function bufferBefore(label: string): number {
+  if (label.startsWith("type")) return 0.4;
+  return 0.2;
+}
 
 /**
- * Convert activity segments to keep-windows with buffers, then merge overlapping ones.
+ * Convert activity segments to keep-windows with adaptive buffers,
+ * merge overlaps, filter short segments, and identify gap segments.
  */
-function computeKeepSegments(activitySegments: ActivitySegment[], totalDurationMs: number): Segment[] {
+function computeSegments(activitySegments: ActivitySegment[], totalDurationMs: number): Segment[] {
   if (activitySegments.length === 0) {
-    return [{ start: 0, end: totalDurationMs / 1000 }];
+    return [{ start: 0, end: totalDurationMs / 1000, type: "keep" }];
   }
 
   const durationSec = totalDurationMs / 1000;
 
-  // Convert activity segments to seconds and add buffers
+  // Convert activity segments to seconds and add adaptive buffers
   const windows: Segment[] = activitySegments.map((seg) => ({
-    start: Math.max(0, seg.startMs / 1000 - BUFFER_BEFORE),
-    end: Math.min(durationSec, seg.endMs / 1000 + BUFFER_AFTER),
+    start: Math.max(0, seg.startMs / 1000 - bufferBefore(seg.label)),
+    end: Math.min(durationSec, seg.endMs / 1000 + bufferAfter(seg.label)),
+    type: "keep" as const,
   }));
 
   // Sort by start time
   windows.sort((a, b) => a.start - b.start);
 
-  // Merge overlapping or close windows (gap < MIN_GAP_TO_TRIM)
+  // Merge overlapping windows
   const merged: Segment[] = [{ ...windows[0] }];
   for (let i = 1; i < windows.length; i++) {
     const last = merged[merged.length - 1];
-    const gap = windows[i].start - last.end;
-
-    if (gap <= MIN_GAP_TO_TRIM) {
-      // Gap is small enough — merge (keep the whole gap, it's not worth cutting)
+    if (windows[i].start <= last.end) {
+      // Overlapping — extend
       last.end = Math.max(last.end, windows[i].end);
     } else {
-      // Gap is significant — start a new segment (this gap will be trimmed)
       merged.push({ ...windows[i] });
     }
   }
 
-  return merged;
+  // Filter out keep segments shorter than MIN_SEGMENT_DURATION
+  const filtered = merged.filter((s) => s.end - s.start >= MIN_SEGMENT_DURATION);
+  if (filtered.length === 0) {
+    // If everything is too short, keep the longest one
+    filtered.push(merged.sort((a, b) => (b.end - b.start) - (a.end - a.start))[0]);
+  }
+
+  // Merge small gaps (< MIN_GAP_TO_TRIM) into previous keep segment
+  const mergedWithGaps: Segment[] = [{ ...filtered[0] }];
+  for (let i = 1; i < filtered.length; i++) {
+    const last = mergedWithGaps[mergedWithGaps.length - 1];
+    const gap = filtered[i].start - last.end;
+    if (gap < MIN_GAP_TO_TRIM) {
+      // Small gap — extend previous segment
+      last.end = filtered[i].end;
+    } else {
+      mergedWithGaps.push({ ...filtered[i] });
+    }
+  }
+
+  // Build final ordered list: keep segments + gap segments
+  const finalSegments: Segment[] = [];
+  for (let i = 0; i < mergedWithGaps.length; i++) {
+    finalSegments.push(mergedWithGaps[i]);
+    if (i < mergedWithGaps.length - 1) {
+      const gapStart = mergedWithGaps[i].end;
+      const gapEnd = mergedWithGaps[i + 1].start;
+      finalSegments.push({ start: gapStart, end: gapEnd, type: "gap" });
+    }
+  }
+
+  return finalSegments;
 }
 
 /**
  * Remap event timestamps from original video time to trimmed video time.
+ * Keep segments map 1:1; gap segments map at 1/GAP_SPEED_FACTOR.
  */
 function remapTimestamps(events: ClickEvent[], segments: Segment[]): ClickEvent[] {
-  const segmentOffsets: { originalStart: number; originalEnd: number; trimmedStart: number }[] = [];
+  const segmentOffsets: { originalStart: number; originalEnd: number; trimmedStart: number; type: "keep" | "gap" }[] = [];
   let trimmedCursor = 0;
   for (const seg of segments) {
     segmentOffsets.push({
       originalStart: seg.start,
       originalEnd: seg.end,
       trimmedStart: trimmedCursor,
+      type: seg.type,
     });
-    trimmedCursor += seg.end - seg.start;
+    const segDuration = seg.type === "gap" ? (seg.end - seg.start) / GAP_SPEED_FACTOR : (seg.end - seg.start);
+    trimmedCursor += segDuration;
   }
 
   return events.map((event) => {
@@ -83,23 +128,25 @@ function remapTimestamps(events: ClickEvent[], segments: Segment[]): ClickEvent[
     for (const so of segmentOffsets) {
       if (originalTimeSec >= so.originalStart && originalTimeSec <= so.originalEnd) {
         const offsetInSegment = originalTimeSec - so.originalStart;
-        const newTimestamp = (so.trimmedStart + offsetInSegment) * 1000;
+        const compressedOffset = so.type === "gap" ? offsetInSegment / GAP_SPEED_FACTOR : offsetInSegment;
+        const newTimestamp = (so.trimmedStart + compressedOffset) * 1000;
         return { ...event, timestamp: Math.round(newTimestamp) };
       }
     }
 
-    // Event falls in a trimmed gap — snap to nearest segment boundary
+    // Event falls between segments or before/after all segments — snap to nearest boundary
     for (let i = 0; i < segmentOffsets.length; i++) {
       const so = segmentOffsets[i];
       if (originalTimeSec < so.originalStart) {
-        // Before this segment — snap to its start
         return { ...event, timestamp: Math.round(so.trimmedStart * 1000) };
       }
     }
 
     // Event is after all segments — snap to end
     const lastOffset = segmentOffsets[segmentOffsets.length - 1];
-    const lastSegDuration = lastOffset.originalEnd - lastOffset.originalStart;
+    const lastSegDuration = lastOffset.type === "gap"
+      ? (lastOffset.originalEnd - lastOffset.originalStart) / GAP_SPEED_FACTOR
+      : (lastOffset.originalEnd - lastOffset.originalStart);
     return { ...event, timestamp: Math.round((lastOffset.trimmedStart + lastSegDuration) * 1000) };
   });
 }
@@ -108,15 +155,17 @@ function remapTimestamps(events: ClickEvent[], segments: Segment[]): ClickEvent[
  * Remap activity segments from original video time to trimmed video time.
  */
 function remapActivitySegments(activitySegments: ActivitySegment[], segments: Segment[]): ActivitySegment[] {
-  const segmentOffsets: { originalStart: number; originalEnd: number; trimmedStart: number }[] = [];
+  const segmentOffsets: { originalStart: number; originalEnd: number; trimmedStart: number; type: "keep" | "gap" }[] = [];
   let trimmedCursor = 0;
   for (const seg of segments) {
     segmentOffsets.push({
       originalStart: seg.start,
       originalEnd: seg.end,
       trimmedStart: trimmedCursor,
+      type: seg.type,
     });
-    trimmedCursor += seg.end - seg.start;
+    const segDuration = seg.type === "gap" ? (seg.end - seg.start) / GAP_SPEED_FACTOR : (seg.end - seg.start);
+    trimmedCursor += segDuration;
   }
 
   return activitySegments.map((as) => {
@@ -128,10 +177,14 @@ function remapActivitySegments(activitySegments: ActivitySegment[], segments: Se
 
     for (const so of segmentOffsets) {
       if (startSec >= so.originalStart && startSec <= so.originalEnd) {
-        newStart = Math.round((so.trimmedStart + (startSec - so.originalStart)) * 1000);
+        const offset = startSec - so.originalStart;
+        const compressedOffset = so.type === "gap" ? offset / GAP_SPEED_FACTOR : offset;
+        newStart = Math.round((so.trimmedStart + compressedOffset) * 1000);
       }
       if (endSec >= so.originalStart && endSec <= so.originalEnd) {
-        newEnd = Math.round((so.trimmedStart + (endSec - so.originalStart)) * 1000);
+        const offset = endSec - so.originalStart;
+        const compressedOffset = so.type === "gap" ? offset / GAP_SPEED_FACTOR : offset;
+        newEnd = Math.round((so.trimmedStart + compressedOffset) * 1000);
       }
     }
 
@@ -140,7 +193,8 @@ function remapActivitySegments(activitySegments: ActivitySegment[], segments: Se
 }
 
 /**
- * Use ffmpeg to extract and concatenate only the keep segments.
+ * Use ffmpeg to extract segments and concatenate them.
+ * Keep segments play at normal speed; gap segments are speed-ramped.
  */
 async function extractSegments(
   inputPath: string,
@@ -152,14 +206,24 @@ async function extractSegments(
 
   // Extract each segment as a separate file
   for (let i = 0; i < segments.length; i++) {
+    const seg = segments[i];
     const segPath = path.join(tempDir, `_trim_seg_${i}.mp4`);
     segmentFiles.push(segPath);
 
+    const isGap = seg.type === "gap";
+
     await new Promise<void>((resolve, reject) => {
       ffmpeg(inputPath)
-        .setStartTime(segments[i].start)
-        .setDuration(segments[i].end - segments[i].start)
-        .outputOptions(["-c:v", "libx264", "-preset", "fast", "-crf", "18", "-pix_fmt", "yuv420p", "-an"])
+        .setStartTime(seg.start)
+        .setDuration(seg.end - seg.start)
+        .outputOptions([
+          "-c:v", "libx264",
+          "-preset", "fast",
+          "-crf", "18",
+          "-pix_fmt", "yuv420p",
+          "-an",
+          ...(isGap ? ["-vf", `setpts=${1 / GAP_SPEED_FACTOR}*PTS`] : []),
+        ])
         .output(segPath)
         .on("end", () => resolve())
         .on("error", (err) => reject(new Error(`FFmpeg segment ${i} error: ${err.message}`)))
@@ -213,11 +277,14 @@ export async function trimDeadTime(
     return { trimmedVideoPath: inputPath, trimmedEventLog: eventLog };
   }
 
-  const keepSegments = computeKeepSegments(eventLog.activitySegments, eventLog.duration);
+  const segments = computeSegments(eventLog.activitySegments, eventLog.duration);
 
   // Calculate how much time we're saving
   const originalDuration = eventLog.duration / 1000;
-  const trimmedDuration = keepSegments.reduce((sum, s) => sum + (s.end - s.start), 0);
+  const trimmedDuration = segments.reduce((sum, s) => {
+    const dur = s.type === "gap" ? (s.end - s.start) / GAP_SPEED_FACTOR : (s.end - s.start);
+    return sum + dur;
+  }, 0);
   const savedTime = originalDuration - trimmedDuration;
 
   console.log(`[Trim] ═══════════════════════════════════════════`);
@@ -226,14 +293,11 @@ export async function trimDeadTime(
   for (const seg of eventLog.activitySegments) {
     console.log(`[Trim]   [${(seg.startMs/1000).toFixed(1)}s - ${(seg.endMs/1000).toFixed(1)}s] (${((seg.endMs-seg.startMs)/1000).toFixed(1)}s) ${seg.label}`);
   }
-  console.log(`[Trim] ─── Keep Segments (${keepSegments.length}) ───`);
-  for (let i = 0; i < keepSegments.length; i++) {
-    const s = keepSegments[i];
-    console.log(`[Trim]   Segment ${i}: [${s.start.toFixed(1)}s - ${s.end.toFixed(1)}s] (${(s.end-s.start).toFixed(1)}s)`);
-    if (i < keepSegments.length - 1) {
-      const gap = keepSegments[i+1].start - s.end;
-      console.log(`[Trim]     → GAP: ${gap.toFixed(1)}s (TRIMMED)`);
-    }
+  console.log(`[Trim] ─── Final Segments (${segments.length}) ───`);
+  for (let i = 0; i < segments.length; i++) {
+    const s = segments[i];
+    const outDur = s.type === "gap" ? (s.end - s.start) / GAP_SPEED_FACTOR : (s.end - s.start);
+    console.log(`[Trim]   ${s.type.toUpperCase()} ${i}: [${s.start.toFixed(1)}s - ${s.end.toFixed(1)}s] → output ${outDur.toFixed(1)}s`);
   }
   console.log(`[Trim] ─── Original Events ───`);
   for (const evt of eventLog.events) {
@@ -246,12 +310,12 @@ export async function trimDeadTime(
     return { trimmedVideoPath: inputPath, trimmedEventLog: eventLog };
   }
 
-  // Extract and concatenate keep segments
-  await extractSegments(inputPath, trimmedPath, keepSegments);
+  // Extract and concatenate segments
+  await extractSegments(inputPath, trimmedPath, segments);
 
   // Remap event timestamps
-  const trimmedEvents = remapTimestamps(eventLog.events, keepSegments);
-  const trimmedActivitySegments = remapActivitySegments(eventLog.activitySegments, keepSegments);
+  const trimmedEvents = remapTimestamps(eventLog.events, segments);
+  const trimmedActivitySegments = remapActivitySegments(eventLog.activitySegments, segments);
 
   const trimmedEventLog: EventLog = {
     ...eventLog,

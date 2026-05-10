@@ -1,4 +1,5 @@
 import { Job } from "@/remotion/types";
+import { createAdminClient } from "@/lib/supabase-admin";
 import fs from "fs";
 import path from "path";
 
@@ -17,30 +18,49 @@ function readJobFile(id: string): Job | undefined {
 function writeJobFile(job: Job): void {
   const dir = path.dirname(jobPath(job.id));
   fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(jobPath(job.id), JSON.stringify(job, null, 2));
+  const clone = { ...job } as Record<string, unknown>;
+  delete clone.auth;
+  fs.writeFileSync(jobPath(job.id), JSON.stringify(clone, null, 2));
 }
 
-// In-memory cache for fast reads; writes go to both
+// In-memory cache for fast reads; writes go to both local files and Supabase
 const cache = new Map<string, Job>();
 
-export function createJob(url: string, description: string): Job {
-  const id = crypto.randomUUID();
+export function createJob(url: string, description: string, id?: string): Job {
+  const jobId = id ?? crypto.randomUUID();
   const job: Job = {
-    id,
+    id: jobId,
     status: "generating_script",
     progress: 0,
     url,
     description,
     createdAt: Date.now(),
   };
-  cache.set(id, job);
+  cache.set(jobId, job);
   writeJobFile(job);
   return job;
 }
 
+export async function createJobInSupabase(
+  jobId: string,
+  userId: string,
+  url: string,
+  description: string
+) {
+  const admin = createAdminClient();
+  await admin.from("jobs").insert({
+    id: jobId,
+    user_id: userId,
+    status: "generating_script",
+    progress: 0,
+    url,
+    description,
+  });
+}
+
 export function updateJob(
   id: string,
-  updates: Partial<Pick<Job, "status" | "progress" | "videoUrl" | "error">>
+  updates: Partial<Pick<Job, "status" | "progress" | "videoUrl" | "error" | "errorCode">>
 ): Job | undefined {
   const job = cache.get(id) ?? readJobFile(id);
   if (!job) return undefined;
@@ -48,6 +68,28 @@ export function updateJob(
   cache.set(id, job);
   writeJobFile(job);
   return job;
+}
+
+export async function updateJobInSupabase(
+  jobId: string,
+  userId: string,
+  updates: {
+    status?: string;
+    progress?: number;
+    video_url?: string | null;
+    video_r2_key?: string | null;
+    error_message?: string | null;
+    error_code?: string | null;
+    duration_ms?: number | null;
+    completed_at?: string | null;
+  }
+) {
+  const admin = createAdminClient();
+  await admin
+    .from("jobs")
+    .update(updates)
+    .eq("id", jobId)
+    .eq("user_id", userId);
 }
 
 export function getJob(id: string): Job | undefined {
@@ -71,4 +113,26 @@ export function listJobs(): Job[] {
     }
   }
   return jobs.sort((a, b) => b.createdAt - a.createdAt);
+}
+
+export async function listJobsForUser(userId: string): Promise<Job[]> {
+  const admin = createAdminClient();
+  const { data } = await admin
+    .from("jobs")
+    .select("id, status, progress, url, description, video_url, error_message, error_code, created_at")
+    .eq("user_id", userId)
+    .order("created_at", { ascending: false });
+
+  if (!data) return [];
+  return data.map((row) => ({
+    id: row.id,
+    status: row.status as Job["status"],
+    progress: row.progress,
+    url: row.url,
+    description: row.description,
+    videoUrl: row.video_url ?? undefined,
+    error: row.error_message ?? undefined,
+    errorCode: row.error_code ?? undefined,
+    createdAt: new Date(row.created_at).getTime(),
+  }));
 }
