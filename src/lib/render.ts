@@ -6,7 +6,7 @@ import fs from "fs";
 import { EventLog } from "@/remotion/types";
 import { trimDeadTime } from "@/lib/trim";
 import { checkRecordingQuality } from "@/lib/quality-gate";
-import { uploadVideoToR2 } from "@/lib/r2";
+import { uploadVideoToStorage } from "@/lib/storage";
 
 const VIDEOS_DIR = path.join(process.cwd(), "videos");
 
@@ -102,7 +102,7 @@ export async function renderCinematicVideo(
   const composition = await selectComposition({
     serveUrl: bundleLocation,
     id: "DemoVideo",
-    timeoutInMilliseconds: 120000,
+    timeoutInMilliseconds: 600000,
     inputProps: {
       eventLog: eventsForRender,
       videoSrc: `jobs/${jobId}/recording.mp4`,
@@ -135,7 +135,7 @@ export async function renderCinematicVideo(
     crf: 18,
     concurrency: parseInt(process.env.REMOTION_CONCURRENCY ?? "2", 10),
     muted: true, // No audio — skip audio preprocessing (fixes Windows temp dir crash)
-    timeoutInMilliseconds: 120000,
+    timeoutInMilliseconds: 600000,
     inputProps: {
       eventLog: eventsForRender,
       videoSrc: `jobs/${jobId}/recording.mp4`,
@@ -152,14 +152,15 @@ export async function renderCinematicVideo(
 
   console.log(`[Render] Complete: ${outputPath}`);
 
-  // Upload to R2 and return public URL
-  const r2Key = `videos/${jobId}/${Date.now()}.mp4`;
-  const publicUrl = await uploadVideoToR2(outputPath, r2Key);
+  // Upload to R2 Storage
+  const storagePath = `videos/${jobId}/${Date.now()}.mp4`;
+  const publicUrl = await uploadVideoToStorage(outputPath, storagePath);
   console.log(`[Render] Uploaded to R2: ${publicUrl}`);
 
   // Delete local file after upload
   try { fs.unlinkSync(outputPath); } catch { }
 
+  // Return the public URL or storage key
   return publicUrl;
 }
 

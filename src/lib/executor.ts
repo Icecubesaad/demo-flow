@@ -17,6 +17,16 @@ const CAPTURE_PRESETS = {
 const CAPTURE_TIER = (process.env.DEMOFLOW_CAPTURE_TIER ?? "laptop") as keyof typeof CAPTURE_PRESETS;
 const VIEWPORT = CAPTURE_PRESETS[CAPTURE_TIER];
 const VIDEOS_DIR = path.join(process.cwd(), "videos");
+const BROWSER_LAUNCH_TIMEOUT_MS = 20_000;
+
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  return Promise.race([
+    promise,
+    new Promise<never>((_, reject) =>
+      setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms)
+    ),
+  ]);
+}
 
 export interface ExecutionResult {
   videoPath: string;
@@ -332,7 +342,11 @@ async function scoutPass(
   auth?: AuthOptions,
   finalScreenshotPath?: string,
 ): Promise<{ waypoints: CursorWaypoint[]; skippedSteps: Array<{ index: number; reason: string }> }> {
-  const browser = await chromium.launch({ headless: true });
+  const browser = await withTimeout(
+    chromium.launch({ headless: true }),
+    BROWSER_LAUNCH_TIMEOUT_MS,
+    "Browser launch"
+  );
   const context = await makeContext(browser, auth);
   const page = await context.newPage();
 
@@ -716,7 +730,11 @@ async function recordingPass(
 ): Promise<{ videoPath: string; duration: number; retimedWaypoints: CursorWaypoint[]; activitySegments: ActivitySegment[] }> {
   const videoPath = path.join(jobDir, "raw.webm");
 
-  const browser = await chromium.launch({ headless: true });
+  const browser = await withTimeout(
+    chromium.launch({ headless: true }),
+    BROWSER_LAUNCH_TIMEOUT_MS,
+    "Browser launch"
+  );
   const context = await makeContext(browser, auth, {
     dir: jobDir,
     size: VIEWPORT,

@@ -3,6 +3,7 @@ import { createAdminClient } from "@/lib/supabase-admin";
 import fs from "fs";
 import path from "path";
 
+const TESTING = process.env.TESTING_MODE === "true";
 const JOBS_DIR = path.join(process.cwd(), "videos");
 
 function jobPath(id: string): string {
@@ -47,8 +48,9 @@ export async function createJobInSupabase(
   url: string,
   description: string
 ) {
+  if (TESTING) return;
   const admin = createAdminClient();
-  await admin.from("jobs").insert({
+  const { error } = await admin.from("jobs").insert({
     id: jobId,
     user_id: userId,
     status: "generating_script",
@@ -56,6 +58,7 @@ export async function createJobInSupabase(
     url,
     description,
   });
+  if (error) console.error("[createJobInSupabase]", error);
 }
 
 export function updateJob(
@@ -77,19 +80,21 @@ export async function updateJobInSupabase(
     status?: string;
     progress?: number;
     video_url?: string | null;
-    video_r2_key?: string | null;
+    video_storage_path?: string | null;
     error_message?: string | null;
     error_code?: string | null;
     duration_ms?: number | null;
     completed_at?: string | null;
   }
 ) {
+  if (TESTING) return;
   const admin = createAdminClient();
-  await admin
+  const { error } = await admin
     .from("jobs")
     .update(updates)
     .eq("id", jobId)
     .eq("user_id", userId);
+  if (error) console.error("[updateJobInSupabase]", error);
 }
 
 export function getJob(id: string): Job | undefined {
@@ -116,6 +121,10 @@ export function listJobs(): Job[] {
 }
 
 export async function listJobsForUser(userId: string): Promise<Job[]> {
+  if (TESTING) {
+    // In testing mode, use local files only
+    return listJobs();
+  }
   const admin = createAdminClient();
   const { data } = await admin
     .from("jobs")

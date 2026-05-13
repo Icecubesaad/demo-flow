@@ -7,6 +7,9 @@ export const config = {
   matcher: ["/api/:path*", "/dashboard/:path*"],
 };
 
+const TESTING = process.env.TESTING_MODE === "true";
+const TEST_USER_ID = "00000000-0000-0000-0000-000000000001";
+
 export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
@@ -15,13 +18,27 @@ export async function middleware(request: NextRequest) {
     return NextResponse.next();
   }
 
+  // Testing mode: bypass auth entirely
+  if (TESTING) {
+    const response = NextResponse.next({
+      request: {
+        headers: request.headers,
+      },
+    });
+    response.headers.set("x-user-id", TEST_USER_ID);
+    return response;
+  }
+
   // CORS check for API routes
   if (pathname.startsWith("/api/")) {
     const origin = request.headers.get("origin");
     if (origin) {
-      const allowed = process.env.ALLOWED_ORIGINS?.split(",") ?? [];
-      const trimmed = allowed.map((o) => o.trim());
-      if (!trimmed.includes(origin)) {
+      const allowedOrigins = process.env.ALLOWED_ORIGINS?.split(",") ?? [];
+      const trimmed = allowedOrigins.map((o) => o.trim());
+      // Allow same-origin requests and dev origins when ALLOWED_ORIGINS is unset
+      const isSameOrigin = origin === request.nextUrl.origin;
+      const isDevAllowed = trimmed.length === 0 && (origin.startsWith("http://localhost:") || origin.startsWith("http://127.0.0.1:"));
+      if (!trimmed.includes(origin) && !isSameOrigin && !isDevAllowed) {
         return NextResponse.json({ error: "Forbidden origin" }, { status: 403 });
       }
     }

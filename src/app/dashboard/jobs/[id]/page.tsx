@@ -111,18 +111,17 @@ export default function JobStatusPage() {
 
   if (notFound) {
     return (
-      <div className="min-h-screen flex flex-col bg-[#05050A] text-white">
+      <div className="min-h-screen flex flex-col bg-[#07080a] text-white">
         <DashboardNavbar />
         <main className="flex-1 flex flex-col items-center justify-center px-6">
-          <div className="w-16 h-16 rounded-2xl bg-white/[0.03] border border-white/5 flex items-center justify-center mb-6">
-            <AlertCircle className="w-8 h-8 text-zinc-500" />
+          <div className="w-16 h-16 rounded-lg flex items-center justify-center mb-6 bg-[#0d0d0d] border border-[#242728]">
+            <AlertCircle className="w-8 h-8 text-[#9c9c9d]" />
           </div>
-          <h1 className="font-heading text-2xl font-bold mb-2">Job not found</h1>
-          <p className="text-zinc-400 text-sm mb-6">This video generation job doesn&apos;t exist or you don&apos;t have access.</p>
+          <h1 className="text-heading-lg text-[#f4f4f6] mb-2">Job not found</h1>
+          <p className="text-body-sm text-[#9c9c9d] mb-6">This video generation job doesn&apos;t exist or you don&apos;t have access.</p>
           <Button
             onClick={() => router.push("/dashboard")}
-            variant="outline"
-            className="border-white/10 bg-white/5 hover:bg-white/10 text-white"
+            variant="secondary"
           >
             <ArrowLeft className="w-4 h-4 mr-2" /> Back to dashboard
           </Button>
@@ -132,80 +131,80 @@ export default function JobStatusPage() {
   }
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#05050A] text-white">
+    <div className="min-h-screen flex flex-col bg-[#07080a] text-white">
       <DashboardNavbar />
 
       <main className="flex-1 max-w-3xl mx-auto w-full px-6 py-8">
         <button
           onClick={() => router.push("/dashboard")}
-          className="flex items-center gap-2 text-sm text-zinc-400 hover:text-white transition-colors mb-6"
+          className="flex items-center gap-2 text-body-sm text-[#9c9c9d] hover:text-white transition-colors mb-6"
         >
           <ArrowLeft className="w-4 h-4" /> Back to dashboard
         </button>
 
-        <h1 className="font-heading text-2xl font-bold mb-1">Video generation</h1>
-        <p className="text-zinc-400 text-sm mb-8 truncate">{job?.description ?? "Loading..."}</p>
+        <h1 className="text-heading-xl text-[#f4f4f6] mb-1">Video generation</h1>
+        <p className="text-body-sm text-[#9c9c9d] mb-8 truncate">{job?.description ?? "Loading..."}</p>
 
-        {!job || loading ? (
+        {!job ? (
           <div className="space-y-8">
             {/* Stepper skeleton */}
             <div className="flex items-center justify-between relative px-2">
-              <div className="absolute left-6 right-6 top-5 h-0.5 bg-white/10 -z-10" />
+              <div className="absolute left-6 right-6 top-5 h-px -z-10 bg-[#242728]" />
               {STATUS_STEPS.map((_, i) => (
                 <div key={i} className="flex flex-col items-center gap-3">
-                  <div className="w-10 h-10 rounded-full bg-black border border-white/20 text-zinc-500 scale-90" />
+                  <div className="w-10 h-10 rounded-full scale-90 bg-[#07080a] border border-[#242728] text-[#9c9c9d]" />
                 </div>
               ))}
             </div>
-            <div className="bg-black/40 rounded-xl p-5 border border-white/5">
-              <div className="flex justify-between text-sm font-medium mb-3">
-                <span className="text-purple-400 animate-pulse">Loading status...</span>
+            <div className="rounded-lg p-5 bg-[#0d0d0d] border border-[#242728]">
+              <div className="flex justify-between text-body-sm-strong mb-3">
+                <span className="animate-pulse text-[#9c9c9d]">Loading status...</span>
               </div>
-              <Progress value={0} className="h-2.5 bg-white/5" />
+              <Progress value={0} className="h-2.5" />
             </div>
           </div>
         ) : job.status === "error" ? (
-          <div className="p-6 rounded-2xl bg-red-500/10 border border-red-500/20 text-center space-y-4">
-            <div className="inline-flex items-center justify-center w-12 h-12 rounded-full bg-red-500/20">
-              <AlertCircle className="w-6 h-6 text-red-400" />
+          <div className="p-6 rounded-lg text-center space-y-4 bg-[#0d0d0d] border border-[#242728]">
+            <div className="inline-flex items-center justify-center w-12 h-12 rounded-full bg-[#101111] border border-[#242728]">
+              <AlertCircle className="w-6 h-6 text-[#ff6161]" />
             </div>
             <div>
-              <h3 className="text-red-400 font-bold text-lg mb-1">Generation failed</h3>
-              <p className="text-red-400/80 text-sm">
+              <h3 className="text-heading-md text-[#ff6161] mb-1">Generation failed</h3>
+              <p className="text-body-sm text-[#9c9c9d]">
                 {job.error || "An unexpected error occurred during the generation process."}
               </p>
             </div>
             <Button
               onClick={() => router.push("/dashboard/new")}
-              className="bg-white/5 hover:bg-white/10 border border-white/10 text-white"
+              variant="secondary"
             >
               <RotateCcw className="w-4 h-4 mr-2" /> Try again
             </Button>
           </div>
         ) : job.status === "complete" && job.videoUrl ? (
           <div className="space-y-6 animate-in zoom-in-95 duration-700">
-            <div className="p-6 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 flex items-center gap-4">
-              <CheckCircle2 className="w-6 h-6 text-emerald-400 shrink-0" />
+            <div className="p-6 rounded-lg flex items-center gap-4 bg-[#0d0d0d] border border-[#242728]">
+              <CheckCircle2 className="w-6 h-6 shrink-0 text-[#59d499]" />
               <div>
-                <h3 className="text-emerald-400 font-bold">Your video is ready!</h3>
-                <p className="text-emerald-400/70 text-sm">Cinematic effects applied automatically.</p>
+                <h3 className="text-body-strong text-[#59d499]">Your video is ready!</h3>
+                <p className="text-body-sm text-[#9c9c9d]">Cinematic effects applied automatically.</p>
               </div>
             </div>
 
-            <div className="relative rounded-2xl overflow-hidden shadow-[0_30px_80px_rgba(0,0,0,0.6)] border border-white/10 bg-[#0f0f13]">
-              <div className="h-10 bg-white/[0.03] border-b border-white/5 flex items-center px-4">
+            <div className="relative rounded-lg overflow-hidden bg-[#0d0d0d] border border-[#242728]">
+              <div className="h-10 flex items-center px-4 bg-[#121212] border-b border-[#242728]">
                 <div className="flex gap-2">
                   <div className="w-3 h-3 rounded-full bg-[#FF5F57]" />
                   <div className="w-3 h-3 rounded-full bg-[#FEBC2E]" />
                   <div className="w-3 h-3 rounded-full bg-[#28C840]" />
                 </div>
-                <span className="absolute left-1/2 -translate-x-1/2 text-xs font-mono text-zinc-500">
+                <span className="absolute left-1/2 -translate-x-1/2 text-caption-md font-mono text-[#9c9c9d]">
                   demo_flow_final.mp4
                 </span>
               </div>
-              <div className="aspect-video bg-black">
+              <div className="aspect-video bg-[#07080a]">
                 <video
-                  src={job.videoUrl}
+                  src={`/api/download?jobId=${jobId}`}
                   controls
                   autoPlay
                   loop
@@ -217,15 +216,14 @@ export default function JobStatusPage() {
 
             <div className="flex gap-3">
               <a
-                href={job.videoUrl}
-                download
-                className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-gradient-to-r from-white to-zinc-200 text-black hover:scale-105 active:scale-95 transition-all font-heading font-bold text-sm shadow-[0_0_20px_rgba(255,255,255,0.2)]"
+                href={`/api/download?jobId=${jobId}`}
+                className="inline-flex items-center gap-2 px-6 py-3 rounded-md text-button-md bg-white text-black hover:bg-[#e8e8e8] transition-colors"
               >
                 <Download className="w-4 h-4" /> Download MP4
               </a>
               <Button
                 onClick={() => router.push("/dashboard/new")}
-                className="bg-white/5 hover:bg-white/10 border border-white/10 text-white"
+                variant="secondary"
               >
                 Generate another
               </Button>
@@ -235,30 +233,35 @@ export default function JobStatusPage() {
           <div className="space-y-8">
             {/* Stepper */}
             <div className="flex items-center justify-between relative px-2">
-              <div className="absolute left-6 right-6 top-5 h-0.5 bg-white/10 -z-10" />
+              <div className="absolute left-6 right-6 top-5 h-px -z-10 bg-[#242728]" />
               <div
-                className="absolute left-6 top-5 h-0.5 bg-gradient-to-r from-purple-500 to-blue-500 -z-10 transition-all duration-1000 ease-out"
+                className="absolute left-6 top-5 h-px -z-10 transition-all duration-1000 ease-out"
                 style={{
                   width: `calc(${Math.max(0, currentStep / (STATUS_STEPS.length - 1)) * 100}% - 48px)`,
+                  background: 'linear-gradient(90deg, #ff6161 0%, #57c1ff 100%)'
                 }}
               />
               {STATUS_STEPS.map((step, i) => (
                 <div key={step} className="flex flex-col items-center gap-3">
                   <div
-                    className={`w-10 h-10 rounded-full flex items-center justify-center text-sm font-bold transition-all duration-500 shadow-xl ${
+                    className={`w-10 h-10 rounded-full flex items-center justify-center text-caption-md font-medium transition-all duration-500 ${
                       i < currentStep
-                        ? "bg-gradient-to-r from-purple-500 to-blue-500 text-white scale-100"
+                        ? "scale-100"
                         : i === currentStep
-                        ? "bg-white text-purple-600 scale-110 shadow-[0_0_20px_rgba(255,255,255,0.3)]"
-                        : "bg-black border border-white/20 text-zinc-500 scale-90"
+                        ? "scale-110"
+                        : "scale-90"
                     }`}
+                    style={{
+                      backgroundColor: i <= currentStep ? '#ffffff' : '#07080a',
+                      color: i <= currentStep ? '#07080a' : '#9c9c9d',
+                      border: `1px solid ${i <= currentStep ? '#ffffff' : '#242728'}`
+                    }}
                   >
                     {i < currentStep ? "✓" : i + 1}
                   </div>
                   <span
-                    className={`text-xs font-medium max-w-[90px] text-center leading-tight transition-colors duration-500 ${
-                      i <= currentStep ? "text-white" : "text-zinc-600"
-                    }`}
+                    className="text-caption-md font-medium max-w-[90px] text-center leading-tight transition-colors duration-500"
+                    style={{ color: i <= currentStep ? '#ffffff' : '#9c9c9d' }}
                   >
                     {step === "generating_script"
                       ? "AI Scripting"
@@ -275,14 +278,14 @@ export default function JobStatusPage() {
             </div>
 
             {/* Progress */}
-            <div className="bg-black/40 rounded-xl p-5 border border-white/5">
-              <div className="flex justify-between text-sm font-medium mb-3">
-                <span className="text-purple-400 animate-pulse">
+            <div className="rounded-lg p-5 bg-[#0d0d0d] border border-[#242728]">
+              <div className="flex justify-between text-body-sm-strong mb-3">
+                <span className="animate-pulse text-white">
                   {STATUS_LABELS[job.status]}
                 </span>
-                <span className="text-zinc-400 font-mono">{STATUS_PROGRESS[job.status]}%</span>
+                <span className="font-mono text-[#9c9c9d]">{STATUS_PROGRESS[job.status]}%</span>
               </div>
-              <Progress value={STATUS_PROGRESS[job.status]} className="h-2.5 bg-white/5" />
+              <Progress value={STATUS_PROGRESS[job.status]} className="h-2.5" />
             </div>
           </div>
         )}

@@ -16,10 +16,10 @@ const nextConfig: NextConfig = {
       bodySizeLimit: "10mb",
     },
   },
-  // Turbopack config for Next.js 16
-  turbopack: {},
   serverExternalPackages: [
     "playwright",
+    "@aws-sdk/client-s3",
+    "@aws-sdk/s3-request-presigner",
     "fluent-ffmpeg",
     "remotion",
     "@remotion/renderer",

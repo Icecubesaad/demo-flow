@@ -1,4 +1,5 @@
-import { chromium } from "playwright";
+import { spawn } from "child_process";
+import path from "path";
 
 export interface SiteContext {
   url: string;
@@ -10,13 +11,16 @@ export interface SiteContext {
   hasCookieBanner: boolean;
 }
 
-const VIEWPORT = { width: 1440, height: 900 };
-const NAV_TIMEOUT_MS = 30_000;
+const WORKER_SCRIPT = path.join(process.cwd(), "src", "lib", "site-analyzer-worker.cjs");
+const ANALYZE_TIMEOUT_MS = 45_000;
 
 /**
  * Pre-flight scan of the target URL: pulls real headings, CTAs, sections,
  * and flags so the LLM can ground its script in elements that actually
  * exist on the page.
+ *
+ * Spawns a separate Node.js process to avoid Next.js/Turbopack
+ * interfering with Playwright's native modules.
  *
  * Failure-tolerant: returns a minimal SiteContext on any error so the
  * pipeline can still proceed.
@@ -32,78 +36,61 @@ export async function analyzeSite(url: string): Promise<SiteContext> {
     hasCookieBanner: false,
   };
 
-  let browser;
   try {
-    browser = await chromium.launch({ headless: true });
-    const context = await browser.newContext({ viewport: VIEWPORT });
-    const page = await context.newPage();
+    console.log(`[SiteAnalyzer] Spawning worker for ${url}...`);
+    const result = await new Promise<SiteContext>((resolve, reject) => {
+      const child = spawn(process.execPath, [WORKER_SCRIPT, url], {
+        stdio: ["ignore", "pipe", "pipe"],
+        windowsHide: true,
+      });
 
-    try {
-      await page.goto(url, { waitUntil: "domcontentloaded", timeout: NAV_TIMEOUT_MS });
-    } catch (err) {
-      console.warn(`[SiteAnalyzer] Navigation failed for ${url}: ${err instanceof Error ? err.message : err}`);
-      return empty;
-    }
+      const timeout = setTimeout(() => {
+        child.kill();
+        reject(new Error(`Site analysis timed out after ${ANALYZE_TIMEOUT_MS}ms`));
+      }, ANALYZE_TIMEOUT_MS);
 
-    await page.waitForTimeout(2000);
+      let stdout = "";
+      let stderr = "";
 
-    const ctx = await page.evaluate(() => {
-      const isVisible = (el: Element): boolean => {
-        const r = el.getBoundingClientRect();
-        if (r.width === 0 || r.height === 0) return false;
-        const style = window.getComputedStyle(el);
-        return style.display !== "none" && style.visibility !== "hidden" && parseFloat(style.opacity) > 0;
-      };
+      child.stdout.on("data", (data: Buffer) => {
+        stdout += data.toString();
+      });
 
-      const title = document.title || "";
+      child.stderr.on("data", (data: Buffer) => {
+        stderr += data.toString();
+      });
 
-      const headings = Array.from(document.querySelectorAll("h1, h2"))
-        .filter(isVisible)
-        .map((el) => (el.textContent || "").trim())
-        .filter((t) => t.length > 0 && t.length < 200)
-        .slice(0, 10);
-
-      const ctaTexts = new Set<string>();
-      const ctaEls = Array.from(document.querySelectorAll('a, button, [role="button"], [role="link"]'));
-      for (const el of ctaEls) {
-        if (!isVisible(el)) continue;
-        const text = (el.textContent || "").trim();
-        if (!text || text.length > 60) continue;
-        ctaTexts.add(text);
-        if (ctaTexts.size >= 20) break;
-      }
-
-      const sections = Array.from(document.querySelectorAll("section[id], section[aria-label], [role='region']"))
-        .map((el) => el.getAttribute("id") || el.getAttribute("aria-label") || "")
-        .filter((s) => s.length > 0 && s.length < 80)
-        .slice(0, 15);
-
-      const hasLoginForm = !!document.querySelector('input[type="password"]');
-
-      // Cookie banner heuristic: any visible element with "accept"/"cookies"/"gdpr" text
-      let hasCookieBanner = false;
-      const bannerCandidates = Array.from(document.querySelectorAll("div, section, dialog, aside"));
-      for (const el of bannerCandidates) {
-        if (!isVisible(el)) continue;
-        const text = (el.textContent || "").toLowerCase();
-        if (text.length > 1000) continue;
-        if (/(accept.*cookies|cookie.*policy|gdpr|we use cookies)/i.test(text)) {
-          hasCookieBanner = true;
-          break;
+      child.on("close", (code) => {
+        clearTimeout(timeout);
+        if (code !== 0) {
+          const errMsg = stderr.trim() || `Worker exited with code ${code}`;
+          console.warn(`[SiteAnalyzer] Worker failed: ${errMsg}`);
+          resolve(empty);
+          return;
         }
-      }
+        try {
+          // Worker outputs a single JSON line to stdout
+          const jsonLine = stdout.trim().split("\n").pop()!;
+          const parsed = JSON.parse(jsonLine) as SiteContext;
+          resolve(parsed);
+        } catch (err) {
+          console.warn(`[SiteAnalyzer] Failed to parse worker output: ${err instanceof Error ? err.message : err}`);
+          resolve(empty);
+        }
+      });
 
-      return { title, headings, primaryCTAs: Array.from(ctaTexts), sections, hasLoginForm, hasCookieBanner };
+      child.on("error", (err) => {
+        clearTimeout(timeout);
+        console.warn(`[SiteAnalyzer] Worker spawn error: ${err.message}`);
+        resolve(empty);
+      });
     });
 
-    return { url, ...ctx };
+    console.log(`[SiteAnalyzer] Worker complete: title="${result.title}", ${result.headings.length} headings, ${result.primaryCTAs.length} CTAs`);
+    return result;
   } catch (err) {
     console.warn(`[SiteAnalyzer] Failed to analyze ${url}: ${err instanceof Error ? err.message : err}`);
     return empty;
-  } finally {
-    try {
-      await browser?.close();
-    } catch { }
   }
 }
 

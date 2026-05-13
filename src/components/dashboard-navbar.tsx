@@ -11,8 +11,22 @@ interface DashboardNavbarProps {
   usage?: { used: number; quota: number; tier: string } | null;
 }
 
+function Logo() {
+  return (
+    <Link href="/dashboard" className="flex items-center gap-2 group">
+      <div className="w-8 h-8 rounded-md flex items-center justify-center text-body-sm-strong transition-all bg-[#121212] border border-[#242728] text-white">
+        DF
+      </div>
+      <span className="text-body-sm-strong hidden sm:inline text-white">
+        DemoFlow AI
+      </span>
+    </Link>
+  );
+}
+
 export default function DashboardNavbar({ usage }: DashboardNavbarProps) {
   const [userEmail, setUserEmail] = useState<string | null>(null);
+  const [showMenu, setShowMenu] = useState(false);
   const router = useRouter();
 
   useEffect(() => {
@@ -31,58 +45,58 @@ export default function DashboardNavbar({ usage }: DashboardNavbarProps) {
   const remaining = usage ? Math.max(0, usage.quota - usage.used) : 0;
 
   return (
-    <nav className="flex items-center justify-between px-6 py-4 border-b border-white/5 backdrop-blur-md bg-[#05050A]/80 sticky top-0 z-50">
+    <nav className="flex items-center justify-between px-6 h-14 backdrop-blur-md sticky top-0 z-50 bg-[rgba(7,8,10,0.8)] border-b border-[#242728]">
       <div className="flex items-center gap-4">
-        <Link href="/dashboard" className="flex items-center gap-2 group">
-          <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-purple-500 via-indigo-500 to-blue-500 flex items-center justify-center font-heading font-bold text-sm shadow-[0_0_15px_rgba(99,102,241,0.5)] group-hover:shadow-[0_0_25px_rgba(99,102,241,0.7)] transition-all">
-            DF
-          </div>
-          <span className="font-heading font-semibold text-lg tracking-tight bg-clip-text text-transparent bg-gradient-to-r from-white to-white/80 hidden sm:inline">
-            DemoFlow AI
-          </span>
-        </Link>
+        <Logo />
       </div>
 
       <div className="flex items-center gap-3">
         {usage && (
-          <div className="hidden md:flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/[0.03] border border-white/5 text-xs text-zinc-400">
-            <span className="text-zinc-500">Usage</span>
-            <span className="font-mono text-white">{remaining}/{usage.quota}</span>
-            <span className="text-zinc-600 capitalize">{usage.tier}</span>
+          <div className="hidden md:flex items-center gap-2 px-3 py-1.5 rounded-full text-caption-sm bg-[#101111] border border-[#242728]">
+            <span className="text-[#9c9c9d]">Usage</span>
+            <span className="font-mono text-white">
+              {remaining}/{usage.quota}
+            </span>
+            <span className="capitalize text-[#6a6b6c]">{usage.tier}</span>
           </div>
         )}
 
         <Button
-          variant="outline"
+          variant="tertiary"
           size="sm"
           onClick={() => router.push("/dashboard/new")}
-          className="border-white/10 bg-white/5 hover:bg-white/10 text-white gap-1"
+          className="gap-1"
         >
           <Plus className="w-4 h-4" />
           <span className="hidden sm:inline">Generate</span>
         </Button>
 
-        <div className="relative group">
-          <button className="w-8 h-8 rounded-full bg-white/5 border border-white/10 flex items-center justify-center hover:bg-white/10 transition-colors">
-            <User className="w-4 h-4 text-zinc-400" />
+        <div className="relative">
+          <button 
+            className="w-8 h-8 rounded-full flex items-center justify-center transition-colors bg-[#101111] border border-[#242728] hover:bg-[#121212]"
+            onClick={() => setShowMenu(!showMenu)}
+          >
+            <User className="w-4 h-4 text-[#9c9c9d]" />
           </button>
-          <div className="absolute right-0 top-full mt-2 w-56 rounded-xl bg-[#0f0f13] border border-white/10 shadow-2xl opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all z-50 p-2">
-            <div className="px-3 py-2 text-xs text-zinc-500 border-b border-white/5 mb-1 truncate">
-              {userEmail ?? "User"}
+          {showMenu && (
+            <div className="absolute right-0 top-full mt-2 w-56 rounded-lg shadow-2xl z-50 p-2 bg-[#0d0d0d] border border-[#242728]">
+              <div className="px-3 py-2 text-caption-sm mb-1 truncate text-[#9c9c9d] border-b border-[#242728]">
+                {userEmail ?? "User"}
+              </div>
+              <Link
+                href="/api/billing-portal"
+                className="block px-3 py-2 rounded-md text-body-sm transition-colors text-[#cdcdcd] hover:bg-[#101111] hover:text-white"
+              >
+                Manage subscription
+              </Link>
+              <button
+                onClick={handleLogout}
+                className="w-full text-left px-3 py-2 rounded-md text-body-sm transition-colors flex items-center gap-2 text-[#ff6161] hover:bg-[rgba(255,97,97,0.15)]"
+              >
+                <LogOut className="w-3.5 h-3.5" /> Log out
+              </button>
             </div>
-            <Link
-              href="/api/billing-portal"
-              className="block px-3 py-2 rounded-lg text-sm text-zinc-300 hover:bg-white/5 hover:text-white transition-colors"
-            >
-              Manage subscription
-            </Link>
-            <button
-              onClick={handleLogout}
-              className="w-full text-left px-3 py-2 rounded-lg text-sm text-red-400 hover:bg-red-500/10 transition-colors flex items-center gap-2"
-            >
-              <LogOut className="w-3.5 h-3.5" /> Log out
-            </button>
-          </div>
+          )}
         </div>
       </div>
     </nav>

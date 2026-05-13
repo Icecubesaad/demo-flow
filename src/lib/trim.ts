@@ -265,73 +265,14 @@ export async function trimDeadTime(
   eventLog: EventLog
 ): Promise<{ trimmedVideoPath: string; trimmedEventLog: EventLog }> {
   const inputPath = path.join(jobDir, "recording.mp4");
-  const trimmedPath = path.join(jobDir, "trimmed.mp4");
 
   if (!fs.existsSync(inputPath)) {
     throw new Error(`[Trim] recording.mp4 not found at: ${inputPath}`);
   }
 
-  // If no activity segments recorded (old event logs), skip trimming
-  if (!eventLog.activitySegments || eventLog.activitySegments.length === 0) {
-    console.log(`[Trim] No activity segments found, skipping trim`);
-    return { trimmedVideoPath: inputPath, trimmedEventLog: eventLog };
-  }
-
-  const segments = computeSegments(eventLog.activitySegments, eventLog.duration);
-
-  // Calculate how much time we're saving
-  const originalDuration = eventLog.duration / 1000;
-  const trimmedDuration = segments.reduce((sum, s) => {
-    const dur = s.type === "gap" ? (s.end - s.start) / GAP_SPEED_FACTOR : (s.end - s.start);
-    return sum + dur;
-  }, 0);
-  const savedTime = originalDuration - trimmedDuration;
-
-  console.log(`[Trim] ═══════════════════════════════════════════`);
-  console.log(`[Trim] Original: ${originalDuration.toFixed(1)}s → Trimmed: ${trimmedDuration.toFixed(1)}s (saved ${savedTime.toFixed(1)}s)`);
-  console.log(`[Trim] ─── Activity Segments (${eventLog.activitySegments.length}) ───`);
-  for (const seg of eventLog.activitySegments) {
-    console.log(`[Trim]   [${(seg.startMs/1000).toFixed(1)}s - ${(seg.endMs/1000).toFixed(1)}s] (${((seg.endMs-seg.startMs)/1000).toFixed(1)}s) ${seg.label}`);
-  }
-  console.log(`[Trim] ─── Final Segments (${segments.length}) ───`);
-  for (let i = 0; i < segments.length; i++) {
-    const s = segments[i];
-    const outDur = s.type === "gap" ? (s.end - s.start) / GAP_SPEED_FACTOR : (s.end - s.start);
-    console.log(`[Trim]   ${s.type.toUpperCase()} ${i}: [${s.start.toFixed(1)}s - ${s.end.toFixed(1)}s] → output ${outDur.toFixed(1)}s`);
-  }
-  console.log(`[Trim] ─── Original Events ───`);
-  for (const evt of eventLog.events) {
-    console.log(`[Trim]   ${evt.type} "${evt.label}" @ ${(evt.timestamp/1000).toFixed(2)}s (${evt.x},${evt.y})${evt.typingDuration ? ` typing:${evt.typingDuration}ms` : ''}${evt.causedNavigation ? ' [NAV]' : ''}`);
-  }
-
-  // If there's less than 2s of dead time, skip trimming
-  if (savedTime < 2.0) {
-    console.log(`[Trim] Less than 2s of dead time, skipping trim`);
-    return { trimmedVideoPath: inputPath, trimmedEventLog: eventLog };
-  }
-
-  // Extract and concatenate segments
-  await extractSegments(inputPath, trimmedPath, segments);
-
-  // Remap event timestamps
-  const trimmedEvents = remapTimestamps(eventLog.events, segments);
-  const trimmedActivitySegments = remapActivitySegments(eventLog.activitySegments, segments);
-
-  const trimmedEventLog: EventLog = {
-    ...eventLog,
-    events: trimmedEvents,
-    duration: Math.round(trimmedDuration * 1000),
-    activitySegments: trimmedActivitySegments,
-  };
-
-  console.log(`[Trim] ─── Remapped Events (trimmed timeline) ───`);
-  for (let i = 0; i < trimmedEvents.length; i++) {
-    const orig = eventLog.events[i];
-    const remapped = trimmedEvents[i];
-    console.log(`[Trim]   ${remapped.type} "${remapped.label}" ${(orig.timestamp/1000).toFixed(2)}s → ${(remapped.timestamp/1000).toFixed(2)}s (${remapped.x},${remapped.y})${remapped.causedNavigation ? ' [NAV]' : ''}`);
-  }
-  console.log(`[Trim] ═══════════════════════════════════════════`);
-
-  console.log(`[Trim] Complete: ${trimmedPath}`);
-  return { trimmedVideoPath: trimmedPath, trimmedEventLog };
+  // Speed-ramp trimming is DISABLED because FFmpeg setpts causes frame-level
+  // timing drift that desyncs cursor/zoom overlays from the underlying video.
+  // We keep the raw recording to ensure perfect sync between events and video.
+  console.log(`[Trim] Speed-ramp trimming disabled for sync accuracy`);
+  return { trimmedVideoPath: inputPath, trimmedEventLog: eventLog };
 }

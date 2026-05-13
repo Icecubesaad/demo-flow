@@ -43,7 +43,11 @@ ABSOLUTE RULE — FOLLOW THE USER'S DESCRIPTION EXACTLY:
 - Output ONLY the actions the user explicitly described.
 - DO NOT invent, add, or infer ANY action not mentioned.
 - DO NOT add sign-in, login, email, password, or signup steps unless explicitly mentioned.
-- DO NOT add click steps unless the user explicitly says "click".
+- DO NOT add click steps unless the user explicitly says "click" or "press".
+- DO NOT add scroll steps unless the user explicitly says "scroll".
+- DO NOT add hover steps unless the user explicitly says "hover".
+- If the user describes 3 actions, output exactly 3 action steps (plus structural wait/screenshot steps).
+- NEVER add extra clicks, extra scrolls, or extra navigation beyond what the user described.
 
 Step types:
 1. { "action": "navigate", "url": "https://..." } — always first
@@ -56,22 +60,23 @@ Step types:
 8. { "action": "waitFor", "waitForType": "text", "waitForValue": "regenerate", "maxWaitMs": 30000, "label": "Wait for response" } — wait for text/element to appear or disappear. Use AFTER triggering an action that produces async content (submit, click Generate/Send).
 9. { "action": "highlight", "description": "AI response", "duration": 2000, "label": "Highlight response" } — zoom into an element WITHOUT clicking, for visual emphasis.
 10. { "action": "submit", "label": "Press Enter" } — press Enter on focused element. Use after "type" to submit forms.
-11. { "action": "hover", "description": "Pricing menu item", "duration": 1000, "label": "Hover over Pricing" } — move cursor over element to reveal hover-only menus. Use for mega-navs, dropdown previews, tooltips.
+11. { "action": "hover", "description": "Pricing menu item", "duration": 1000, "label": "Hover over Pricing" } — move cursor over element to reveal hover-only menus.
 12. { "action": "select", "description": "Country dropdown", "text": "United States", "label": "Select United States" } — pick option from a <select> dropdown.
-13. { "action": "keyCombo", "text": "Control+K", "label": "Open command palette" } — keyboard shortcut. Common: Control+K (Command+K on Mac), Escape, Tab.
+13. { "action": "keyCombo", "text": "Control+K", "label": "Open command palette" } — keyboard shortcut.
 
 CRITICAL — "scroll" vs "scrollTo":
 - Use "scrollTo" whenever the user names a SPECIFIC destination: "scroll to New Arrivals", "scroll down till pricing", "go to the footer"
 - Use "scroll" ONLY for vague scrolling: "scroll down a bit", "scroll through the page"
-- When in doubt, prefer scrollTo — it uses vision to find the target and won't miss.
+- When in doubt, prefer scrollTo.
 
-Rules:
-- Always start with navigate, then wait 2000ms, then screenshot.
-- Add wait (800-1500ms) between actions for pacing.
-- Add screenshot after key interactions and important sections.
-- For click/type/scrollTo, use "description" in plain English. No CSS selectors.
-- End with a screenshot step.
-- Output ONLY the JSON array. No markdown fences. No explanation.
+STRUCTURAL STEPS (these are required framing, NOT user actions):
+- Start with: navigate, wait 2000ms, screenshot.
+- Add wait (800-1500ms) between user actions for pacing.
+- Add screenshot after the final user action.
+- These waits/screenshots are STRUCTURAL — they do not count as user-described actions.
+
+For click/type/scrollTo, use "description" in plain English. No CSS selectors.
+Output ONLY the JSON array. No markdown fences. No explanation.
 
 Example — "scroll down till New Arrivals, click first product":
 [
@@ -84,30 +89,10 @@ Example — "scroll down till New Arrivals, click first product":
   { "action": "click", "description": "first product card in New Arrivals", "label": "Click first product" },
   { "action": "wait", "duration": 1000 },
   { "action": "screenshot", "label": "Product page" }
-]
-
-Example — "scroll through hero, scroll to Features, scroll to How it Works":
-[
-  { "action": "navigate", "url": "https://example.com" },
-  { "action": "wait", "duration": 2000 },
-  { "action": "screenshot", "label": "homepage loaded" },
-  { "action": "scroll", "pixels": 600, "label": "Scroll through hero" },
-  { "action": "wait", "duration": 1000 },
-  { "action": "scrollTo", "description": "Features", "label": "Scroll to Features" },
-  { "action": "wait", "duration": 1000 },
-  { "action": "screenshot", "label": "Features section" },
-  { "action": "scrollTo", "description": "How it Works", "label": "Scroll to How it Works" },
-  { "action": "wait", "duration": 1000 },
-  { "action": "screenshot", "label": "How it Works section" }
 ]`;
 
-// Model fallback chain — try each free model in order (OpenRouter)
-const FREE_MODELS = [
-  "openai/gpt-oss-120b:free",
-  "meta-llama/llama-3.3-70b-instruct:free",
-  "nvidia/nemotron-3-super-120b-a12b:free",
-  "qwen/qwen3-coder-480b-a35b:free",
-];
+// Fallback model — gpt-4.1-mini is cheap and reliable for structured output
+const FALLBACK_MODEL = "openai/gpt-4.1-mini";
 
 function isOpenRouter(): boolean {
   return !process.env.OPENAI_API_KEY && !!process.env.OPENROUTER_API_KEY;
@@ -239,60 +224,62 @@ async function generateScriptOpenRouter(
   const userPrompt = `Target URL: ${url}\n\nFlow description: ${description}${ctxFragment ? "\n\n" + ctxFragment : ""}${retryFragment}\n\nGenerate the browser automation script as a JSON array of steps.`;
 
   let lastModelError: Error | null = null;
+  const model = FALLBACK_MODEL;
 
-  // Try each model in the fallback chain
-  for (const model of FREE_MODELS) {
-    for (let attempt = 0; attempt < 2; attempt++) {
-      try {
-        console.log(`[LLM] Trying model: ${model} (attempt ${attempt + 1})`);
-        const response = await client.chat.completions.create(
-          {
-            model,
-            messages: [
-              { role: "system", content: SYSTEM_PROMPT },
-              { role: "user", content: userPrompt },
-            ],
-            temperature: 0.3,
-            max_tokens: 4096,
-          },
-          { timeout: 60000 }
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      console.log(`[LLM] Fallback model: ${model} (attempt ${attempt + 1})`);
+      const response = await client.chat.completions.create(
+        {
+          model,
+          messages: [
+            { role: "system", content: SYSTEM_PROMPT },
+            { role: "user", content: userPrompt },
+          ],
+          response_format: { type: "json_object" },
+          temperature: 0.2,
+          max_tokens: 4096,
+        },
+        { timeout: 60000 }
+      );
+
+      const content = response.choices[0]?.message?.content;
+      if (!content) throw new Error("Empty response from LLM");
+
+      const parsed = JSON.parse(content);
+      const stepsArray = Array.isArray(parsed) ? parsed : parsed.steps;
+      if (!stepsArray || !Array.isArray(stepsArray)) throw new Error("No steps array in response");
+
+      const steps = stepsArray.map(validateStep).filter(Boolean) as StepInstruction[];
+      if (steps.length === 0) throw new Error("No valid steps generated");
+      console.log(`[LLM] Success with fallback model: ${model}, generated ${steps.length} steps`);
+      return steps;
+    } catch (err: unknown) {
+      lastModelError = err as Error;
+      const isRetryable =
+        err instanceof Error &&
+        /429|503|rate.limit|timeout|ECONNRESET|EPIPE|force.closed|connection|unavailable|overloaded/i.test(
+          err.message
         );
-
-        const content = response.choices[0]?.message?.content;
-        if (!content) throw new Error("Empty response from LLM");
-
-        const steps = parseSteps(content);
-        if (steps.length === 0) throw new Error("No steps generated");
-        console.log(`[LLM] Success with model: ${model}, generated ${steps.length} steps`);
-        return steps;
-      } catch (err: unknown) {
-        lastModelError = err as Error;
-        const isRetryable =
-          err instanceof Error &&
-          /429|503|rate.limit|timeout|ECONNRESET|EPIPE|force.closed|connection|unavailable|overloaded/i.test(
-            err.message
-          );
-        if (isRetryable && attempt < 1) {
-          console.log(`[LLM] Model ${model} attempt ${attempt + 1} failed, retrying in 3s...`);
-          await new Promise((r) => setTimeout(r, 3000));
-          continue;
-        }
-        // Move to next model
-        console.log(`[LLM] Model ${model} failed: ${lastModelError?.message}, trying next model...`);
-        break;
+      if (isRetryable && attempt < 2) {
+        console.log(`[LLM] Fallback attempt ${attempt + 1} failed, retrying in 3s...`);
+        await new Promise((r) => setTimeout(r, 3000));
+        continue;
       }
+      console.log(`[LLM] Fallback model failed: ${lastModelError?.message}`);
+      break;
     }
   }
 
-  // Fallback: return a hardcoded script for testing if LLM fails
-  console.warn(`[LLM] All models failed, using fallback script. Last error: ${lastModelError?.message}`);
+  // Final fallback: return a hardcoded script if LLM completely fails
+  console.warn(`[LLM] Fallback model failed, using hardcoded script. Last error: ${lastModelError?.message}`);
   return getFallbackScript(url, description);
 }
 
 /**
  * Generate a browser automation script.
  * Prefers OpenAI (paid, higher quality) if OPENAI_API_KEY is set.
- * Falls back to OpenRouter free models otherwise.
+ * Falls back to gpt-4.1-mini via OpenRouter otherwise.
  */
 export async function generateScript(
   url: string,
@@ -304,7 +291,7 @@ export async function generateScript(
     try {
       return await generateScriptOpenAI(url, description, siteContext, lastError);
     } catch {
-      console.warn(`[LLM] Primary provider failed, falling back to OpenRouter free models`);
+      console.warn(`[LLM] Primary provider failed, falling back to ${FALLBACK_MODEL}`);
     }
   }
   return generateScriptOpenRouter(url, description, siteContext, lastError);

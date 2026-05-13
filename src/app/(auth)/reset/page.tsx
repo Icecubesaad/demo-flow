@@ -19,11 +19,14 @@ export default function ResetPage() {
     setError("");
     setMessage("");
     setLoading(true);
+    
     const supabase = createBrowserSupabaseClient();
     const { error } = await supabase.auth.resetPasswordForEmail(email, {
       redirectTo: `${window.location.origin}/auth/callback`,
     });
+    
     setLoading(false);
+    
     if (error) {
       setError(error.message);
     } else {
@@ -32,29 +35,30 @@ export default function ResetPage() {
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-[#05050A] text-white px-4">
+    <div className="min-h-screen flex items-center justify-center bg-[#07080a] text-white px-4">
       <div className="w-full max-w-md">
         <div className="text-center mb-8">
-          <Link href="/" className="inline-flex items-center gap-3">
-            <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-purple-500 via-indigo-500 to-blue-500 flex items-center justify-center font-heading font-bold text-lg shadow-[0_0_20px_rgba(99,102,241,0.4)]">
+          <Link href="/" className="inline-flex items-center gap-2">
+            <div className="w-10 h-10 rounded-md bg-[#121212] border border-[#242728] flex items-center justify-center text-body-sm-strong">
               DF
             </div>
-            <span className="font-heading font-bold text-xl tracking-tight bg-clip-text text-transparent bg-gradient-to-r from-white to-white/70">
+            <span className="text-body-sm-strong text-white">
               DemoFlow AI
             </span>
           </Link>
         </div>
-        <Card className="bg-white/[0.03] border-white/10">
+        
+        <Card>
           <CardHeader>
-            <CardTitle className="text-white">Reset Password</CardTitle>
-            <CardDescription className="text-zinc-400">
-              Enter your email and we will send you a reset link.
+            <CardTitle>Reset your password</CardTitle>
+            <CardDescription>
+              Enter your email and we'll send you a reset link.
             </CardDescription>
           </CardHeader>
           <CardContent>
             <form onSubmit={handleSubmit} className="space-y-4">
               <div className="space-y-2">
-                <Label htmlFor="email" className="text-zinc-300">Email</Label>
+                <Label htmlFor="email">Email</Label>
                 <Input
                   id="email"
                   type="email"
@@ -62,22 +66,37 @@ export default function ResetPage() {
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   required
-                  className="bg-black/40 border-white/10 text-white placeholder:text-zinc-600"
+                  autoComplete="email"
                 />
               </div>
-              {error && <p className="text-red-400 text-sm">{error}</p>}
-              {message && <p className="text-emerald-400 text-sm">{message}</p>}
+              
+              {error && (
+                <div className="p-3 rounded-md bg-[rgba(255,97,97,0.15)] border border-[#242728] text-body-sm text-[#ff6161]">
+                  {error}
+                </div>
+              )}
+              
+              {message && (
+                <div className="p-3 rounded-md bg-[rgba(89,212,153,0.15)] border border-[#242728] text-body-sm text-[#59d499]">
+                  {message}
+                </div>
+              )}
+              
               <Button
                 type="submit"
                 disabled={loading}
-                className="w-full bg-gradient-to-r from-purple-600 via-indigo-600 to-blue-600 hover:from-purple-500 hover:via-indigo-500 hover:to-blue-500"
+                className="w-full"
               >
-                {loading ? "Sending..." : "Send Reset Link"}
+                {loading ? "Sending..." : "Send reset link"}
               </Button>
             </form>
-            <div className="mt-6 text-center text-sm">
-              <Link href="/login" className="text-purple-400 hover:text-purple-300">
-                Back to sign in
+            
+            <div className="mt-6 text-center">
+              <Link 
+                href="/login" 
+                className="text-body-sm text-[#9c9c9d] hover:text-white transition-colors"
+              >
+                ← Back to sign in
               </Link>
             </div>
           </CardContent>

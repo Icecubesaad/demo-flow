@@ -1,8 +1,13 @@
 import { createAdminClient } from "@/lib/supabase-admin";
 
 const QUOTAS = { free: 3, starter: 10, pro: 50 } as const;
+const TESTING = process.env.TESTING_MODE === "true";
 
 export async function checkAndIncrementUsage(userId: string) {
+  if (TESTING) {
+    return { allowed: true, tier: "pro", remaining: 9999 };
+  }
+
   const admin = createAdminClient();
   const { data: profile } = await admin
     .from("profiles")

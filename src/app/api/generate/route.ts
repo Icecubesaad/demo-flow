@@ -36,7 +36,7 @@ function mapError(err: unknown): { message: string; code: string; status: number
     return { message: "The generated steps did not pass validation. Try a clearer description.", code: "VALIDATION_FAILED", status: 422 };
   }
   if (m.includes("Pipeline timed out")) {
-    return { message: "Video generation took too long. Please try with a simpler description.", code: "PIPELINE_TIMEOUT", status: 504 };
+    return { message: "Video generation timed out. The site may be slow or the description too complex.", code: "PIPELINE_TIMEOUT", status: 504 };
   }
   if (m.includes("No video recorded")) {
     return { message: "The site blocked or redirected our browser. Try a different URL.", code: "NO_VIDEO", status: 502 };
@@ -153,7 +153,7 @@ export async function POST(request: Request) {
     (async () => {
       try {
         const timeoutPromise = new Promise<never>((_, reject) =>
-          setTimeout(() => reject(new Error("Pipeline timed out after 5 minutes")), 5 * 60 * 1000)
+          setTimeout(() => reject(new Error("Pipeline timed out after 15 minutes")), 15 * 60 * 1000)
         );
         await Promise.race([runPipeline(job.id, url, description, auth, ip, userId, userEmail), timeoutPromise]);
       } catch (err) {
@@ -210,7 +210,7 @@ async function runPipeline(
     updateJob(jobId, { status: "generating_script", progress: 10 });
     await updateJobInSupabase(jobId, userId, { status: "generating_script", progress: 10 });
     const steps = await generateScript(url, description, siteContext, lastError);
-    const llmPolicy = screenLLMOutput(steps);
+    const llmPolicy = screenLLMOutput(steps, description);
     if (!llmPolicy.ok) {
       throw new Error(llmPolicy.reason);
     }
@@ -248,15 +248,15 @@ async function runPipeline(
   );
   console.log(`[Pipeline ${jobId}] Rendered to: ${renderedPath}`);
 
-  // Step 4: Finalize — rendered video already uploaded to R2
+  // Step 4: Finalize — rendered video already uploaded to Supabase Storage
   // Motion blur is skipped for now (minterpolate is too slow/unreliable)
   console.log(`[Pipeline ${jobId}] Step 4: Finalizing video...`);
   updateJob(jobId, { status: "applying_motion_blur", progress: 85 });
   await updateJobInSupabase(jobId, userId, { status: "applying_motion_blur", progress: 85 });
 
-  // renderedPath is now the R2 public URL
-  const publicUrl = renderedPath;
-  console.log(`[Pipeline ${jobId}] Final video: ${publicUrl}`);
+  // renderedPath is now the Supabase Storage path
+  const storagePath = renderedPath;
+  console.log(`[Pipeline ${jobId}] Final video path: ${storagePath}`);
 
   // Cleanup local recording
   try { fs.unlinkSync(result.videoPath); } catch { }
@@ -266,16 +266,16 @@ async function runPipeline(
   updateJob(jobId, {
     status: "complete",
     progress: 100,
-    videoUrl: publicUrl,
+    videoUrl: storagePath,
   });
   await updateJobInSupabase(jobId, userId, {
     status: "complete",
     progress: 100,
-    video_url: publicUrl,
+    video_url: storagePath,
     duration_ms: result.duration,
     completed_at: new Date().toISOString(),
   });
-  if (userEmail) await sendVideoReadyEmail(userEmail, publicUrl, jobId);
+  if (userEmail) await sendVideoReadyEmail(userEmail, `/api/download?jobId=${jobId}`, jobId);
   audit({ ip, userId, jobId, url, description, status: "complete" });
   console.log(`[Pipeline ${jobId}] COMPLETE! Video URL: /api/download?jobId=${jobId}`);
 }
