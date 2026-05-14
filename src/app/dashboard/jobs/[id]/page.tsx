@@ -3,9 +3,8 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { useParams, useRouter } from "next/navigation";
 import DashboardNavbar from "@/components/dashboard-navbar";
-import { Progress } from "@/components/ui/progress";
 import { Button } from "@/components/ui/button";
-import { ArrowLeft, RotateCcw, Download, CheckCircle2, AlertCircle } from "lucide-react";
+import { ArrowLeft, RotateCcw, Download, CheckCircle2, AlertCircle, Copy, Share2, Sparkles } from "lucide-react";
 
 type JobStatus =
   | "generating_script"
@@ -26,12 +25,12 @@ interface Job {
   createdAt: number;
 }
 
-const STATUS_STEPS: JobStatus[] = [
-  "generating_script",
-  "executing_flow",
-  "rendering_video",
-  "applying_motion_blur",
-  "complete",
+const STATUS_STEPS: { key: JobStatus; title: string; sub: string }[] = [
+  { key: "generating_script",    title: "AI scripting",        sub: "Reading your site & planning the flow" },
+  { key: "executing_flow",       title: "Browser capture",     sub: "Headless Chromium recording the run" },
+  { key: "rendering_video",      title: "Remotion render",     sub: "Encoding the cinematic timeline" },
+  { key: "applying_motion_blur", title: "Cinematic polish",    sub: "Motion blur, easing, color pass" },
+  { key: "complete",             title: "Delivery",            sub: "Final MP4 ready & emailed" },
 ];
 
 const STATUS_LABELS: Record<JobStatus, string> = {
@@ -46,14 +45,14 @@ const STATUS_LABELS: Record<JobStatus, string> = {
 const STATUS_PROGRESS: Record<JobStatus, number> = {
   generating_script: 15,
   executing_flow: 40,
-  rendering_video: 80,
-  applying_motion_blur: 90,
+  rendering_video: 75,
+  applying_motion_blur: 92,
   complete: 100,
   error: 0,
 };
 
 function getStepIndex(status: JobStatus): number {
-  const idx = STATUS_STEPS.indexOf(status);
+  const idx = STATUS_STEPS.findIndex((s) => s.key === status);
   return idx === -1 ? 0 : idx;
 }
 
@@ -71,35 +70,22 @@ export default function JobStatusPage() {
     if (!jobId) return;
     try {
       const res = await fetch(`/api/status?jobId=${jobId}`);
-      if (res.status === 404) {
-        setNotFound(true);
-        setLoading(false);
-        return;
-      }
+      if (res.status === 404) { setNotFound(true); setLoading(false); return; }
       if (!res.ok) throw new Error("Failed to fetch status");
       const data = await res.json();
       setJob(data);
       pollErrorCount.current = 0;
-      if (data.status === "complete" || data.status === "error") {
-        setLoading(false);
-      }
+      if (data.status === "complete" || data.status === "error") setLoading(false);
     } catch {
       pollErrorCount.current += 1;
       if (pollErrorCount.current > 5) {
-        setJob((prev) =>
-          prev
-            ? { ...prev, status: "error", error: "Lost connection to server while polling status." }
-            : null
-        );
+        setJob((prev) => prev ? { ...prev, status: "error", error: "Lost connection to server while polling status." } : null);
         setLoading(false);
       }
     }
   }, [jobId]);
 
-  useEffect(() => {
-    if (!jobId) return;
-    pollStatus();
-  }, [jobId, pollStatus]);
+  useEffect(() => { if (jobId) pollStatus(); }, [jobId, pollStatus]);
 
   useEffect(() => {
     if (!jobId || !loading) return;
@@ -111,19 +97,18 @@ export default function JobStatusPage() {
 
   if (notFound) {
     return (
-      <div className="min-h-screen flex flex-col bg-[#07080a] text-white">
+      <div className="min-h-screen flex flex-col bg-[var(--canvas)] text-[var(--ink)]">
         <DashboardNavbar />
-        <main className="flex-1 flex flex-col items-center justify-center px-6">
-          <div className="w-16 h-16 rounded-lg flex items-center justify-center mb-6 bg-[#0d0d0d] border border-[#242728]">
-            <AlertCircle className="w-8 h-8 text-[#9c9c9d]" />
+        <main className="flex-1 flex flex-col items-center justify-center px-6 text-center">
+          <div className="w-16 h-16 rounded-2xl flex items-center justify-center mb-6 bg-[var(--surface-bone)]">
+            <AlertCircle className="w-7 h-7 text-[var(--charcoal)]" />
           </div>
-          <h1 className="text-heading-lg text-[#f4f4f6] mb-2">Job not found</h1>
-          <p className="text-body-sm text-[#9c9c9d] mb-6">This video generation job doesn&apos;t exist or you don&apos;t have access.</p>
-          <Button
-            onClick={() => router.push("/dashboard")}
-            variant="secondary"
-          >
-            <ArrowLeft className="w-4 h-4 mr-2" /> Back to dashboard
+          <h1 className="font-display text-[40px] font-extrabold mb-2">Job not found</h1>
+          <p className="text-body-md text-[var(--charcoal)] mb-7 max-w-sm">
+            This video doesn't exist or has expired. Try generating a new one from the library.
+          </p>
+          <Button onClick={() => router.push("/dashboard")} variant="outline">
+            <ArrowLeft className="w-4 h-4 mr-2" /> Back to library
           </Button>
         </main>
       </div>
@@ -131,165 +116,206 @@ export default function JobStatusPage() {
   }
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#07080a] text-white">
+    <div className="min-h-screen flex flex-col bg-[var(--canvas)] text-[var(--ink)]">
       <DashboardNavbar />
 
-      <main className="flex-1 max-w-3xl mx-auto w-full px-6 py-8">
+      <main className="flex-1 max-w-[1180px] mx-auto w-full px-6 py-10">
         <button
           onClick={() => router.push("/dashboard")}
-          className="flex items-center gap-2 text-body-sm text-[#9c9c9d] hover:text-white transition-colors mb-6"
+          className="inline-flex items-center gap-2 text-body-sm text-[var(--charcoal)] hover:text-[var(--ink)] transition-colors mb-6"
         >
-          <ArrowLeft className="w-4 h-4" /> Back to dashboard
+          <ArrowLeft className="w-4 h-4" /> Back to library
         </button>
 
-        <h1 className="text-heading-xl text-[#f4f4f6] mb-1">Video generation</h1>
-        <p className="text-body-sm text-[#9c9c9d] mb-8 truncate">{job?.description ?? "Loading..."}</p>
+        <div className="mb-8">
+          <h1 className="text-display-md">
+            {job?.status === "complete" ? "Your video is ready." :
+             job?.status === "error" ? "Render failed." :
+             "Rendering in progress…"}
+          </h1>
+          <p className="mt-1 text-body-md text-[var(--charcoal)] truncate">
+            {job?.description ?? "Loading details…"}
+          </p>
+          {job?.url && (
+            <div className="mt-3 inline-flex items-center gap-2 px-3 h-7 rounded-full bg-[var(--surface-bone)] text-caption-md font-mono text-[var(--charcoal)]">
+              {job.url}
+            </div>
+          )}
+        </div>
 
         {!job ? (
-          <div className="space-y-8">
-            {/* Stepper skeleton */}
-            <div className="flex items-center justify-between relative px-2">
-              <div className="absolute left-6 right-6 top-5 h-px -z-10 bg-[#242728]" />
-              {STATUS_STEPS.map((_, i) => (
-                <div key={i} className="flex flex-col items-center gap-3">
-                  <div className="w-10 h-10 rounded-full scale-90 bg-[#07080a] border border-[#242728] text-[#9c9c9d]" />
-                </div>
-              ))}
-            </div>
-            <div className="rounded-lg p-5 bg-[#0d0d0d] border border-[#242728]">
-              <div className="flex justify-between text-body-sm-strong mb-3">
-                <span className="animate-pulse text-[#9c9c9d]">Loading status...</span>
-              </div>
-              <Progress value={0} className="h-2.5" />
-            </div>
-          </div>
+          <SkeletonState />
         ) : job.status === "error" ? (
-          <div className="p-6 rounded-lg text-center space-y-4 bg-[#0d0d0d] border border-[#242728]">
-            <div className="inline-flex items-center justify-center w-12 h-12 rounded-full bg-[#101111] border border-[#242728]">
-              <AlertCircle className="w-6 h-6 text-[#ff6161]" />
-            </div>
-            <div>
-              <h3 className="text-heading-md text-[#ff6161] mb-1">Generation failed</h3>
-              <p className="text-body-sm text-[#9c9c9d]">
-                {job.error || "An unexpected error occurred during the generation process."}
-              </p>
-            </div>
-            <Button
-              onClick={() => router.push("/dashboard/new")}
-              variant="secondary"
-            >
-              <RotateCcw className="w-4 h-4 mr-2" /> Try again
-            </Button>
-          </div>
+          <ErrorState error={job.error} onRetry={() => router.push("/dashboard/new")} />
         ) : job.status === "complete" && job.videoUrl ? (
-          <div className="space-y-6 animate-in zoom-in-95 duration-700">
-            <div className="p-6 rounded-lg flex items-center gap-4 bg-[#0d0d0d] border border-[#242728]">
-              <CheckCircle2 className="w-6 h-6 shrink-0 text-[#59d499]" />
-              <div>
-                <h3 className="text-body-strong text-[#59d499]">Your video is ready!</h3>
-                <p className="text-body-sm text-[#9c9c9d]">Cinematic effects applied automatically.</p>
-              </div>
-            </div>
-
-            <div className="relative rounded-lg overflow-hidden bg-[#0d0d0d] border border-[#242728]">
-              <div className="h-10 flex items-center px-4 bg-[#121212] border-b border-[#242728]">
-                <div className="flex gap-2">
-                  <div className="w-3 h-3 rounded-full bg-[#FF5F57]" />
-                  <div className="w-3 h-3 rounded-full bg-[#FEBC2E]" />
-                  <div className="w-3 h-3 rounded-full bg-[#28C840]" />
-                </div>
-                <span className="absolute left-1/2 -translate-x-1/2 text-caption-md font-mono text-[#9c9c9d]">
-                  demo_flow_final.mp4
-                </span>
-              </div>
-              <div className="aspect-video bg-[#07080a]">
-                <video
-                  src={`/api/download?jobId=${jobId}`}
-                  controls
-                  autoPlay
-                  loop
-                  muted
-                  className="w-full h-full object-contain"
-                />
-              </div>
-            </div>
-
-            <div className="flex gap-3">
-              <a
-                href={`/api/download?jobId=${jobId}`}
-                className="inline-flex items-center gap-2 px-6 py-3 rounded-md text-button-md bg-white text-black hover:bg-[#e8e8e8] transition-colors"
-              >
-                <Download className="w-4 h-4" /> Download MP4
-              </a>
-              <Button
-                onClick={() => router.push("/dashboard/new")}
-                variant="secondary"
-              >
-                Generate another
-              </Button>
-            </div>
-          </div>
+          <CompleteState jobId={jobId} videoUrl={job.videoUrl} onAgain={() => router.push("/dashboard/new")} />
         ) : (
-          <div className="space-y-8">
-            {/* Stepper */}
-            <div className="flex items-center justify-between relative px-2">
-              <div className="absolute left-6 right-6 top-5 h-px -z-10 bg-[#242728]" />
-              <div
-                className="absolute left-6 top-5 h-px -z-10 transition-all duration-1000 ease-out"
-                style={{
-                  width: `calc(${Math.max(0, currentStep / (STATUS_STEPS.length - 1)) * 100}% - 48px)`,
-                  background: 'linear-gradient(90deg, #ff6161 0%, #57c1ff 100%)'
-                }}
-              />
-              {STATUS_STEPS.map((step, i) => (
-                <div key={step} className="flex flex-col items-center gap-3">
-                  <div
-                    className={`w-10 h-10 rounded-full flex items-center justify-center text-caption-md font-medium transition-all duration-500 ${
-                      i < currentStep
-                        ? "scale-100"
-                        : i === currentStep
-                        ? "scale-110"
-                        : "scale-90"
-                    }`}
-                    style={{
-                      backgroundColor: i <= currentStep ? '#ffffff' : '#07080a',
-                      color: i <= currentStep ? '#07080a' : '#9c9c9d',
-                      border: `1px solid ${i <= currentStep ? '#ffffff' : '#242728'}`
-                    }}
-                  >
-                    {i < currentStep ? "✓" : i + 1}
-                  </div>
-                  <span
-                    className="text-caption-md font-medium max-w-[90px] text-center leading-tight transition-colors duration-500"
-                    style={{ color: i <= currentStep ? '#ffffff' : '#9c9c9d' }}
-                  >
-                    {step === "generating_script"
-                      ? "AI Scripting"
-                      : step === "executing_flow"
-                      ? "Browser Automation"
-                      : step === "rendering_video"
-                      ? "Remotion Render"
-                      : step === "applying_motion_blur"
-                      ? "Cinematic Polish"
-                      : "Delivery"}
-                  </span>
-                </div>
-              ))}
-            </div>
-
-            {/* Progress */}
-            <div className="rounded-lg p-5 bg-[#0d0d0d] border border-[#242728]">
-              <div className="flex justify-between text-body-sm-strong mb-3">
-                <span className="animate-pulse text-white">
-                  {STATUS_LABELS[job.status]}
-                </span>
-                <span className="font-mono text-[#9c9c9d]">{STATUS_PROGRESS[job.status]}%</span>
-              </div>
-              <Progress value={STATUS_PROGRESS[job.status]} className="h-2.5" />
-            </div>
-          </div>
+          <ProgressState job={job} currentStep={currentStep} />
         )}
       </main>
+    </div>
+  );
+}
+
+/* --------------------- States --------------------- */
+
+function SkeletonState() {
+  return (
+    <div className="space-y-6">
+      <div className="rounded-3xl bg-[var(--surface-card)] border border-[var(--hairline)] p-8 animate-pulse">
+        <div className="h-3 w-1/3 rounded-full bg-[var(--surface-bone)] mb-4" />
+        <div className="h-2 w-full rounded-full bg-[var(--surface-bone)]" />
+      </div>
+      <div className="aspect-video rounded-3xl bg-[var(--surface-bone)] animate-pulse" />
+    </div>
+  );
+}
+
+function ProgressState({ job, currentStep }: { job: Job; currentStep: number }) {
+  const pct = STATUS_PROGRESS[job.status];
+  return (
+    <div className="space-y-6">
+      <div className="relative rounded-3xl overflow-hidden p-8 lg:p-10 bg-[var(--surface-dark)] text-white">
+        <div className="absolute inset-0 hero-mesh opacity-90" aria-hidden />
+        <div className="absolute inset-0 grain opacity-15 mix-blend-overlay" aria-hidden />
+
+        <div className="relative">
+          <div className="flex items-center justify-between mb-5">
+            <span className="inline-flex items-center gap-2 h-7 px-3 rounded-full bg-white/15 backdrop-blur-md border border-white/25 text-caption-md">
+              <Sparkles className="w-3 h-3" />
+              {STATUS_LABELS[job.status]}
+            </span>
+            <span className="font-mono text-caption-md text-white/80">{pct}%</span>
+          </div>
+          <div className="h-2 w-full rounded-full bg-white/10 overflow-hidden">
+            <div
+              className="h-full rounded-full transition-all duration-700"
+              style={{
+                width: `${pct}%`,
+                background: "linear-gradient(90deg, #fff 0%, #ffd28a 50%, #ff9a7a 100%)",
+              }}
+            />
+          </div>
+          <div className="mt-3 text-body-sm text-white/80">
+            Most renders finish in 2–5 minutes. We'll email you when it's ready.
+          </div>
+        </div>
+      </div>
+
+      {/* Steps */}
+      <div className="rounded-3xl bg-[var(--surface-card)] border border-[var(--hairline)] p-3">
+        <ol>
+          {STATUS_STEPS.map((s, i) => {
+            const done = i < currentStep;
+            const active = i === currentStep;
+            return (
+              <li key={s.key} className="flex gap-4 p-4 rounded-2xl">
+                <div className="relative shrink-0">
+                  <div
+                    className={`w-9 h-9 rounded-full flex items-center justify-center text-button-sm font-mono font-semibold transition-all ${
+                      done
+                        ? "bg-[var(--surface-dark)] text-white"
+                        : active
+                        ? "bg-[var(--primary)] text-white"
+                        : "bg-[var(--surface-bone)] text-[var(--charcoal)]"
+                    }`}
+                  >
+                    {done ? "✓" : i + 1}
+                  </div>
+                  {i < STATUS_STEPS.length - 1 && (
+                    <div className="absolute top-9 left-1/2 -translate-x-1/2 w-px h-[calc(100%-12px)] bg-[var(--hairline)]" />
+                  )}
+                </div>
+                <div className="pb-2">
+                  <div className={`text-body-md ${done || active ? "text-[var(--ink)] font-semibold" : "text-[var(--charcoal)]"}`}>
+                    {s.title}
+                    {active && (
+                      <span className="ml-2 inline-flex items-center gap-1 text-caption-sm text-[var(--primary)]">
+                        <span className="w-1.5 h-1.5 rounded-full bg-[var(--primary)] animate-pulse" />
+                        in progress
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-caption-md text-[var(--charcoal)]">{s.sub}</div>
+                </div>
+              </li>
+            );
+          })}
+        </ol>
+      </div>
+    </div>
+  );
+}
+
+function CompleteState({ jobId, videoUrl, onAgain }: { jobId: string; videoUrl: string; onAgain: () => void }) {
+  function copyLink() {
+    const link = `${window.location.origin}/dashboard/jobs/${jobId}`;
+    navigator.clipboard.writeText(link);
+  }
+  return (
+    <div className="space-y-6 animate-in fade-in duration-500">
+      <div className="rounded-3xl p-5 lg:p-6 bg-[var(--surface-card)] border border-[var(--hairline)] flex items-center gap-4">
+        <div className="w-11 h-11 rounded-xl flex items-center justify-center bg-green-50 text-[var(--success)]">
+          <CheckCircle2 className="w-6 h-6" />
+        </div>
+        <div className="flex-1">
+          <div className="text-body-strong text-[var(--ink)]">Render complete</div>
+          <div className="text-body-sm text-[var(--charcoal)]">Cinematic motion blur applied. Ready to download or share.</div>
+        </div>
+      </div>
+
+      <div className="relative rounded-3xl overflow-hidden bg-[var(--surface-dark)] ring-1 ring-[var(--hairline)] shadow-[0_20px_60px_rgb(0_0_0/0.1)]">
+        <div className="h-10 px-4 flex items-center gap-3 border-b border-white/10 bg-black/40">
+          <div className="flex gap-1.5">
+            <span className="w-3 h-3 rounded-full bg-[#ff5f57]" />
+            <span className="w-3 h-3 rounded-full bg-[#febc2e]" />
+            <span className="w-3 h-3 rounded-full bg-[#28c840]" />
+          </div>
+          <span className="absolute left-1/2 -translate-x-1/2 text-code-sm font-mono text-white/60">demoflow_final.mp4</span>
+        </div>
+        <div className="aspect-video bg-black">
+          <video
+            src={`/api/download?jobId=${jobId}`}
+            controls
+            autoPlay
+            loop
+            playsInline
+            className="w-full h-full object-contain"
+          />
+        </div>
+      </div>
+
+      <div className="flex flex-wrap gap-3">
+        <a
+          href={`/api/download?jobId=${jobId}`}
+          className="inline-flex items-center gap-2 h-12 px-6 rounded-full bg-[var(--primary)] text-white text-button-md font-semibold hover:bg-[var(--primary-deep)] transition-colors shadow-[0_4px_14px_rgb(234_40_4_/0.25)]"
+        >
+          <Download className="w-4 h-4" /> Download MP4
+        </a>
+        <Button onClick={copyLink} variant="outline" size="lg">
+          <Copy className="w-4 h-4 mr-2" /> Copy share link
+        </Button>
+        <Button onClick={onAgain} variant="ghost" size="lg">
+          <Share2 className="w-4 h-4 mr-2" /> Generate another
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function ErrorState({ error, onRetry }: { error?: string; onRetry: () => void }) {
+  return (
+    <div className="rounded-3xl p-10 text-center bg-[var(--surface-card)] border border-[var(--hairline)]">
+      <div className="mx-auto w-14 h-14 rounded-2xl flex items-center justify-center bg-red-50 mb-5">
+        <AlertCircle className="w-7 h-7 text-[var(--error)]" />
+      </div>
+      <h3 className="font-display text-[28px] font-bold mb-2">Generation failed</h3>
+      <p className="text-body-md text-[var(--charcoal)] mb-7 max-w-md mx-auto">
+        {error || "An unexpected error occurred during the render. Please try again — your quota was not consumed."}
+      </p>
+      <Button onClick={onRetry} size="lg">
+        <RotateCcw className="w-4 h-4 mr-2" /> Try again
+      </Button>
     </div>
   );
 }

@@ -6,7 +6,7 @@ import { createBrowserSupabaseClient } from "@/lib/supabase-browser";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { AuthShell } from "@/components/auth-shell";
 
 export default function ResetPage() {
   const [email, setEmail] = useState("");
@@ -19,89 +19,43 @@ export default function ResetPage() {
     setError("");
     setMessage("");
     setLoading(true);
-    
     const supabase = createBrowserSupabaseClient();
     const { error } = await supabase.auth.resetPasswordForEmail(email, {
       redirectTo: `${window.location.origin}/auth/callback`,
     });
-    
     setLoading(false);
-    
-    if (error) {
-      setError(error.message);
-    } else {
-      setMessage("Check your email for a password reset link.");
-    }
+    if (error) setError(error.message);
+    else setMessage("Check your email for a reset link.");
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-[#07080a] text-white px-4">
-      <div className="w-full max-w-md">
-        <div className="text-center mb-8">
-          <Link href="/" className="inline-flex items-center gap-2">
-            <div className="w-10 h-10 rounded-md bg-[#121212] border border-[#242728] flex items-center justify-center text-body-sm-strong">
-              DF
-            </div>
-            <span className="text-body-sm-strong text-white">
-              DemoFlow AI
-            </span>
+    <AuthShell
+      title="Reset your password."
+      subtitle="Enter your email and we'll send you a secure reset link."
+      footer={
+        <>
+          Remembered it?{" "}
+          <Link href="/login" className="text-[var(--link)] font-semibold hover:text-[var(--primary-deep)]">
+            Back to sign in →
           </Link>
+        </>
+      }
+    >
+      <form onSubmit={handleSubmit} className="space-y-5">
+        <div className="space-y-2">
+          <Label htmlFor="email">Email</Label>
+          <Input id="email" type="email" placeholder="you@company.com" value={email} onChange={(e) => setEmail(e.target.value)} required autoComplete="email" />
         </div>
-        
-        <Card>
-          <CardHeader>
-            <CardTitle>Reset your password</CardTitle>
-            <CardDescription>
-              Enter your email and we'll send you a reset link.
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <form onSubmit={handleSubmit} className="space-y-4">
-              <div className="space-y-2">
-                <Label htmlFor="email">Email</Label>
-                <Input
-                  id="email"
-                  type="email"
-                  placeholder="you@example.com"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  required
-                  autoComplete="email"
-                />
-              </div>
-              
-              {error && (
-                <div className="p-3 rounded-md bg-[rgba(255,97,97,0.15)] border border-[#242728] text-body-sm text-[#ff6161]">
-                  {error}
-                </div>
-              )}
-              
-              {message && (
-                <div className="p-3 rounded-md bg-[rgba(89,212,153,0.15)] border border-[#242728] text-body-sm text-[#59d499]">
-                  {message}
-                </div>
-              )}
-              
-              <Button
-                type="submit"
-                disabled={loading}
-                className="w-full"
-              >
-                {loading ? "Sending..." : "Send reset link"}
-              </Button>
-            </form>
-            
-            <div className="mt-6 text-center">
-              <Link 
-                href="/login" 
-                className="text-body-sm text-[#9c9c9d] hover:text-white transition-colors"
-              >
-                ← Back to sign in
-              </Link>
-            </div>
-          </CardContent>
-        </Card>
-      </div>
-    </div>
+        {error && (
+          <div className="px-4 py-3 rounded-2xl bg-red-50 border border-red-200 text-body-sm text-[var(--error)]">{error}</div>
+        )}
+        {message && (
+          <div className="px-4 py-3 rounded-2xl bg-green-50 border border-green-200 text-body-sm text-[var(--success)]">{message}</div>
+        )}
+        <Button type="submit" disabled={loading} size="lg" className="w-full">
+          {loading ? "Sending..." : "Send reset link"}
+        </Button>
+      </form>
+    </AuthShell>
   );
 }

@@ -2,15 +2,14 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { createBrowserSupabaseClient } from "@/lib/supabase-browser";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { AuthShell } from "@/components/auth-shell";
+import { ArrowRight, Check } from "lucide-react";
 
 export default function SignupPage() {
-  const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
@@ -22,126 +21,61 @@ export default function SignupPage() {
     setError("");
     setMessage("");
     setLoading(true);
-    
     const supabase = createBrowserSupabaseClient();
     const { error } = await supabase.auth.signUp({
       email,
       password,
-      options: {
-        emailRedirectTo: `${window.location.origin}/auth/callback`,
-      },
+      options: { emailRedirectTo: `${window.location.origin}/auth/callback` },
     });
-    
     setLoading(false);
-    
-    if (error) {
-      setError(error.message);
-    } else {
-      setMessage("Check your email to confirm your account.");
-    }
+    if (error) setError(error.message);
+    else setMessage("Check your email to confirm your account.");
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-[#07080a] text-white px-4">
-      <div className="w-full max-w-md">
-        <div className="text-center mb-8">
-          <Link href="/" className="inline-flex items-center gap-2">
-            <div className="w-10 h-10 rounded-md bg-[#121212] border border-[#242728] flex items-center justify-center text-body-sm-strong">
-              DF
-            </div>
-            <span className="text-body-sm-strong text-white">
-              DemoFlow AI
-            </span>
+    <AuthShell
+      title="Create your account."
+      subtitle="Three free renders. No credit card. Two minutes from URL to MP4."
+      footer={
+        <>
+          Already have an account?{" "}
+          <Link href="/login" className="text-[var(--link)] font-semibold hover:text-[var(--primary-deep)]">
+            Sign in →
           </Link>
+        </>
+      }
+    >
+      <form onSubmit={handleSubmit} className="space-y-5">
+        <div className="space-y-2">
+          <Label htmlFor="email">Work email</Label>
+          <Input id="email" type="email" placeholder="you@company.com" value={email} onChange={(e) => setEmail(e.target.value)} required autoComplete="email" />
         </div>
-        
-        <Card>
-          <CardHeader>
-            <CardTitle>Create your account</CardTitle>
-            <CardDescription>
-              Get started with 3 free videos. No credit card required.
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <form onSubmit={handleSubmit} className="space-y-4">
-              <div className="space-y-2">
-                <Label htmlFor="email">Email</Label>
-                <Input
-                  id="email"
-                  type="email"
-                  placeholder="you@example.com"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  required
-                  autoComplete="email"
-                />
-              </div>
-              
-              <div className="space-y-2">
-                <Label htmlFor="password">Password</Label>
-                <Input
-                  id="password"
-                  type="password"
-                  placeholder="••••••••"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  required
-                  autoComplete="new-password"
-                  minLength={6}
-                />
-                <p className="text-caption-sm text-[#9c9c9d]">
-                  Must be at least 6 characters
-                </p>
-              </div>
-              
-              {error && (
-                <div className="p-3 rounded-md bg-[rgba(255,97,97,0.15)] border border-[#242728] text-body-sm text-[#ff6161]">
-                  {error}
-                </div>
-              )}
-              
-              {message && (
-                <div className="p-3 rounded-md bg-[rgba(89,212,153,0.15)] border border-[#242728] text-body-sm text-[#59d499]">
-                  {message}
-                </div>
-              )}
-              
-              <Button
-                type="submit"
-                disabled={loading}
-                className="w-full"
-              >
-                {loading ? "Creating account..." : "Create account"}
-              </Button>
-            </form>
-            
-            <div className="mt-6">
-              <p className="text-caption-sm text-[#9c9c9d] text-center mb-4">
-                By signing up, you agree to our{" "}
-                <Link href="/tos" className="text-white hover:text-[#cdcdcd] transition-colors">
-                  Terms of Service
-                </Link>{" "}
-                and{" "}
-                <Link href="/privacy" className="text-white hover:text-[#cdcdcd] transition-colors">
-                  Privacy Policy
-                </Link>
-              </p>
-              
-              <div className="text-center">
-                <span className="text-body-sm text-[#9c9c9d]">
-                  Already have an account?{" "}
-                </span>
-                <Link 
-                  href="/login" 
-                  className="text-body-sm text-white hover:text-[#cdcdcd] transition-colors"
-                >
-                  Sign in
-                </Link>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-      </div>
-    </div>
+        <div className="space-y-2">
+          <Label htmlFor="password">Password</Label>
+          <Input id="password" type="password" placeholder="At least 6 characters" value={password} onChange={(e) => setPassword(e.target.value)} required autoComplete="new-password" minLength={6} />
+        </div>
+        {error && (
+          <div className="px-4 py-3 rounded-2xl bg-red-50 border border-red-200 text-body-sm text-[var(--error)]">{error}</div>
+        )}
+        {message && (
+          <div className="px-4 py-3 rounded-2xl bg-green-50 border border-green-200 text-body-sm text-[var(--success)]">{message}</div>
+        )}
+        <Button type="submit" disabled={loading} size="lg" className="w-full">
+          {loading ? "Creating account..." : <>Create account <ArrowRight className="w-4 h-4 ml-2" /></>}
+        </Button>
+
+        <ul className="pt-3 grid grid-cols-1 gap-2 text-caption-md text-[var(--charcoal)]">
+          <li className="flex items-center gap-2"><Check className="w-3.5 h-3.5 text-[var(--success)]" /> Three free lifetime renders</li>
+          <li className="flex items-center gap-2"><Check className="w-3.5 h-3.5 text-[var(--success)]" /> 1080p HD output, ready in 2–5 minutes</li>
+          <li className="flex items-center gap-2"><Check className="w-3.5 h-3.5 text-[var(--success)]" /> No credit card required</li>
+        </ul>
+
+        <p className="text-caption-md text-[var(--ash)]">
+          By signing up you agree to our{" "}
+          <Link href="/tos" className="text-[var(--charcoal)] underline">Terms</Link> and{" "}
+          <Link href="/privacy" className="text-[var(--charcoal)] underline">Privacy Policy</Link>.
+        </p>
+      </form>
+    </AuthShell>
   );
 }

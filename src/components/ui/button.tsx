@@ -4,22 +4,36 @@ import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "@/lib/utils";
 
 const buttonVariants = cva(
-  "inline-flex items-center justify-center whitespace-nowrap rounded-md text-button-md font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[rgba(255,255,255,0.16)] disabled:pointer-events-none disabled:opacity-50",
+  "inline-flex items-center justify-center whitespace-nowrap rounded-full font-semibold transition-all duration-150 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-[var(--color-ring-focus)] disabled:pointer-events-none disabled:opacity-50 active:scale-[0.98]",
   {
     variants: {
       variant: {
-        default: "bg-white text-black hover:bg-[#e8e8e8]",
-        secondary: "bg-[#101111] text-white hover:bg-[#121212] border border-[#242728]",
-        tertiary: "bg-[#101111] text-white hover:bg-[#121212]",
-        destructive: "bg-[#ff6161] text-white hover:bg-[#ff4d4d]",
-        outline: "border border-[#242728] bg-transparent hover:bg-[#101111] text-white",
-        ghost: "hover:bg-[#101111] text-white",
-        link: "text-white underline-offset-4 hover:underline",
+        // Hot orange CTA — the brand stamp
+        default:
+          "bg-[var(--primary)] text-[var(--on-primary)] hover:bg-[var(--primary-deep)] shadow-[0_4px_14px_rgb(234_40_4_/0.25)]",
+        // Dark CTA — equal-weight secondary on cream
+        dark:
+          "bg-[var(--surface-dark)] text-[var(--on-dark)] hover:bg-black",
+        // Outlined — tertiary
+        outline:
+          "bg-[var(--surface-card)] text-[var(--ink)] border border-[var(--hairline-strong)] hover:bg-[var(--surface-bone)]",
+        // Ghost — sub-actions
+        ghost:
+          "bg-[var(--canvas)] text-[var(--ink)] hover:bg-[var(--surface-bone)]",
+        // Inline secondary on cream (no border)
+        secondary:
+          "bg-[var(--surface-bone)] text-[var(--ink)] hover:bg-[#ece8dd]",
+        // Destructive
+        destructive:
+          "bg-[var(--error)] text-white hover:bg-[#b91c1c]",
+        link:
+          "text-[var(--link)] underline-offset-4 hover:underline rounded-none",
       },
       size: {
-        default: "h-9 px-4 py-2",
-        sm: "h-8 rounded-md px-3 text-caption-md",
-        lg: "h-10 rounded-md px-8",
+        default: "h-11 px-6 text-button-md",
+        sm: "h-9 px-4 text-button-sm",
+        lg: "h-12 px-7 text-button-md",
+        xl: "h-14 px-8 text-button-md",
         icon: "h-9 w-9",
       },
     },

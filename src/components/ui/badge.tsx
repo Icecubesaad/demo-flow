@@ -1,94 +1,50 @@
-import { mergeProps } from "@base-ui/react/merge-props"
-import { useRender } from "@base-ui/react/use-render"
-import { cva, type VariantProps } from "class-variance-authority"
+import { mergeProps } from "@base-ui/react/merge-props";
+import { useRender } from "@base-ui/react/use-render";
+import { cva, type VariantProps } from "class-variance-authority";
 
-import { cn } from "@/lib/utils"
+import { cn } from "@/lib/utils";
 
 const badgeVariants = cva(
-  "group/badge inline-flex h-5 w-fit shrink-0 items-center justify-center gap-1 overflow-hidden rounded-xs px-2 py-0.5 text-caption-sm font-medium whitespace-nowrap transition-all has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&>svg]:pointer-events-none [&>svg]:size-3!",
+  "inline-flex h-6 items-center justify-center gap-1.5 rounded-full px-2.5 py-0.5 text-caption-sm font-medium whitespace-nowrap transition-all border",
   {
     variants: {
       variant: {
-        // Raycast badge-pro style
-        default: "",
-        // Raycast badge-info-soft style
-        info: "",
-        // Status badges for dashboard
-        success: "",
-        warning: "",
-        error: "",
-        // Outline style
-        outline: "",
+        default: "bg-[var(--canvas)] text-[var(--ink)] border-[var(--hairline)]",
+        success: "bg-[var(--success)] text-white border-transparent",
+        info: "bg-[#dbeafe] text-[#1d4ed8] border-[#bfdbfe]",
+        warning: "bg-[#fef3c7] text-[#92400e] border-[#fde68a]",
+        error: "bg-[#fee2e2] text-[#991b1b] border-[#fecaca]",
+        violet: "bg-[#ede9fe] text-[#6d28d9] border-[#ddd6fe]",
+        pink: "bg-[#fce7f3] text-[#9d174d] border-[#fbcfe8]",
+        cyan: "bg-[#cffafe] text-[#0e7490] border-[#a5f3fc]",
+        amber: "bg-[#fef3c7] text-[#b45309] border-[#fde68a]",
+        emerald: "bg-[#d1fae5] text-[#065f46] border-[#a7f3d0]",
+        outline: "bg-transparent text-[var(--ink)] border-[var(--hairline-strong)]",
+        dark: "bg-[var(--surface-dark)] text-[var(--on-dark)] border-transparent",
+        primary: "bg-[var(--primary)] text-white border-transparent",
       },
     },
     defaultVariants: {
       variant: "default",
     },
   }
-)
+);
 
 function Badge({
   className,
   variant = "default",
   render,
-  style,
   ...props
 }: useRender.ComponentProps<"span"> & VariantProps<typeof badgeVariants>) {
-  
-  const getVariantStyles = () => {
-    switch (variant) {
-      case "default":
-        return {
-          backgroundColor: 'var(--color-surface-elevated)',
-          color: 'var(--color-on-dark-mute)',
-        };
-      case "info":
-        return {
-          backgroundColor: 'var(--color-accent-blue-soft)',
-          color: 'var(--color-accent-blue)',
-        };
-      case "success":
-        return {
-          backgroundColor: 'var(--color-accent-green-soft)',
-          color: 'var(--color-accent-green)',
-        };
-      case "warning":
-        return {
-          backgroundColor: 'var(--color-accent-yellow-soft)',
-          color: 'var(--color-accent-yellow)',
-        };
-      case "error":
-        return {
-          backgroundColor: 'var(--color-accent-red-soft)',
-          color: 'var(--color-accent-red)',
-        };
-      case "outline":
-        return {
-          backgroundColor: 'transparent',
-          borderWidth: '1px',
-          borderColor: 'var(--color-hairline)',
-          color: 'var(--color-on-dark)',
-        };
-      default:
-        return {};
-    }
-  };
-
   return useRender({
     defaultTagName: "span",
     props: mergeProps<"span">(
-      {
-        className: cn(badgeVariants({ variant }), className),
-        style: { ...getVariantStyles(), ...style },
-      },
+      { className: cn(badgeVariants({ variant }), className) },
       props
     ),
     render,
-    state: {
-      slot: "badge",
-      variant,
-    },
-  })
+    state: { slot: "badge", variant },
+  });
 }
 
-export { Badge, badgeVariants }
+export { Badge, badgeVariants };

@@ -4,15 +4,9 @@ import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import DashboardNavbar from "@/components/dashboard-navbar";
 import { Badge } from "@/components/ui/badge";
-import { Play, Trash2, Copy, Download, Film } from "lucide-react";
+import { Play, Trash2, Copy, Download, Film, Plus, Search, Sparkles } from "lucide-react";
 
-type JobStatus =
-  | "generating_script"
-  | "executing_flow"
-  | "rendering_video"
-  | "applying_motion_blur"
-  | "complete"
-  | "error";
+type JobStatus = "generating_script" | "executing_flow" | "rendering_video" | "applying_motion_blur" | "complete" | "error";
 
 interface Job {
   id: string;
@@ -32,29 +26,36 @@ interface Usage {
   remaining: number;
 }
 
-const STATUS_BADGE: Record<JobStatus, string> = {
-  generating_script: "",
-  executing_flow: "",
-  rendering_video: "",
-  applying_motion_blur: "",
-  complete: "",
-  error: "",
-};
-
 const STATUS_LABEL: Record<JobStatus, string> = {
-  generating_script: "Generating",
-  executing_flow: "Browsing",
+  generating_script: "Scripting",
+  executing_flow: "Capturing",
   rendering_video: "Rendering",
   applying_motion_blur: "Polishing",
   complete: "Ready",
   error: "Failed",
 };
 
+function statusVariant(s: JobStatus) {
+  if (s === "complete") return "emerald" as const;
+  if (s === "error") return "error" as const;
+  return "info" as const;
+}
+
+const SWATCHES = [
+  "linear-gradient(135deg,#635bff,#0a2540)",
+  "linear-gradient(135deg,#ea2804,#ec4899)",
+  "linear-gradient(135deg,#7c3aed,#06b6d4)",
+  "linear-gradient(135deg,#f59e0b,#ec4899)",
+  "linear-gradient(135deg,#059669,#06b6d4)",
+  "linear-gradient(135deg,#000,#7c3aed)",
+];
+
 export default function Dashboard() {
   const router = useRouter();
   const [jobs, setJobs] = useState<Job[]>([]);
   const [usage, setUsage] = useState<Usage | null>(null);
-  const [filter, setFilter] = useState<"all" | "complete" | "failed">("all");
+  const [filter, setFilter] = useState<"all" | "complete" | "failed" | "in_progress">("all");
+  const [query, setQuery] = useState("");
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -70,16 +71,22 @@ export default function Dashboard() {
       .catch(() => setLoading(false));
   }, []);
 
-  const filteredJobs = jobs.filter((j) => {
-    if (filter === "complete") return j.status === "complete";
-    if (filter === "failed") return j.status === "error";
-    return true;
-  });
+  const filteredJobs = jobs
+    .filter((j) => {
+      if (filter === "complete") return j.status === "complete";
+      if (filter === "failed") return j.status === "error";
+      if (filter === "in_progress") return !["complete", "error"].includes(j.status);
+      return true;
+    })
+    .filter((j) => {
+      if (!query) return true;
+      const q = query.toLowerCase();
+      return j.url.toLowerCase().includes(q) || j.description.toLowerCase().includes(q);
+    });
 
   async function handleDelete(jobId: string, e: React.MouseEvent) {
     e.stopPropagation();
     if (!confirm("Delete this job?")) return;
-    // No delete API yet; just remove from local state for now
     setJobs((prev) => prev.filter((j) => j.id !== jobId));
   }
 
@@ -91,121 +98,183 @@ export default function Dashboard() {
   const showTrialBanner = usage && usage.tier === "free" && usage.remaining > 0;
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#07080a] text-white">
+    <div className="min-h-screen flex flex-col bg-[var(--canvas)] text-[var(--ink)]">
       <DashboardNavbar usage={usage} />
 
-      <main className="flex-1 max-w-5xl mx-auto w-full px-6 py-8">
-        {/* Free trial banner */}
+      <main className="flex-1 max-w-[1280px] mx-auto w-full px-6 py-10">
         {showTrialBanner && (
-          <div className="mb-6 p-4 rounded-lg flex items-center justify-between bg-[#0d0d0d] border border-[#242728]">
-            <div className="text-body-sm">
-              <span className="font-medium text-[#f4f4f6]">You have {usage.remaining} free video{usage.remaining === 1 ? "" : "s"} remaining.</span>{" "}
-              <span className="text-[#9c9c9d]">Upgrade for unlimited generations.</span>
+          <div className="mb-8 relative overflow-hidden rounded-2xl p-6 bg-[var(--surface-dark)] text-white">
+            <div className="absolute inset-0 colorful-mesh opacity-40" aria-hidden />
+            <div className="relative flex flex-wrap items-center justify-between gap-4">
+              <div className="flex items-center gap-4">
+                <div className="w-11 h-11 rounded-xl flex items-center justify-center bg-white/15 backdrop-blur-md">
+                  <Sparkles className="w-5 h-5" />
+                </div>
+                <div>
+                  <p className="text-body-sm-strong text-white">
+                    {usage!.remaining} free video{usage!.remaining === 1 ? "" : "s"} left on the Hobby plan.
+                  </p>
+                  <p className="text-body-sm text-white/75">Upgrade to Pro for 4K, no watermarks, and a priority lane.</p>
+                </div>
+              </div>
+              <button
+                onClick={() => router.push("/pricing")}
+                className="h-10 px-5 rounded-full bg-white text-[var(--ink)] text-button-sm font-semibold hover:bg-white/90 transition-colors"
+              >
+                Upgrade to Pro →
+              </button>
             </div>
-            <button
-              onClick={() => router.push("/pricing")}
-              className="px-4 py-2 rounded-md text-button-md bg-[#101111] border border-[#242728] text-white hover:bg-[#121212] transition-colors"
-            >
-              Upgrade
-            </button>
           </div>
         )}
 
-        <div className="flex items-center justify-between mb-6">
-          <h1 className="text-heading-xl text-[#f4f4f6]">Your videos</h1>
-          <select
-            value={filter}
-            onChange={(e) => setFilter(e.target.value as typeof filter)}
-            className="rounded-md text-body-sm px-3 py-2 outline-none bg-[#101111] border border-[#242728] text-white"
+        <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-4 mb-8">
+          <div>
+            <h1 className="text-display-md">Your library</h1>
+            <p className="mt-1 text-body-md text-[var(--charcoal)]">
+              {jobs.length === 0 ? "No videos yet — generate your first one." : `${jobs.length} video${jobs.length === 1 ? "" : "s"} so far`}
+            </p>
+          </div>
+          <button
+            onClick={() => router.push("/dashboard/new")}
+            className="inline-flex items-center justify-center gap-2 h-11 px-6 rounded-full bg-[var(--primary)] text-white text-button-md font-semibold hover:bg-[var(--primary-deep)] transition-colors shadow-[0_4px_14px_rgb(234_40_4_/0.25)]"
           >
-            <option value="all" className="bg-[#0d0d0d]">All</option>
-            <option value="complete" className="bg-[#0d0d0d]">Complete</option>
-            <option value="failed" className="bg-[#0d0d0d]">Failed</option>
-          </select>
+            <Plus className="w-4 h-4" /> New video
+          </button>
+        </div>
+
+        {/* Filter rail */}
+        <div className="flex flex-wrap items-center gap-3 mb-6">
+          <div className="flex items-center gap-1 p-1 rounded-full bg-[var(--surface-bone)]">
+            {([
+              { key: "all", label: "All" },
+              { key: "in_progress", label: "In progress" },
+              { key: "complete", label: "Ready" },
+              { key: "failed", label: "Failed" },
+            ] as const).map((f) => (
+              <button
+                key={f.key}
+                onClick={() => setFilter(f.key)}
+                className={`h-8 px-4 rounded-full text-button-sm transition-colors ${
+                  filter === f.key
+                    ? "bg-[var(--surface-card)] text-[var(--ink)] shadow-sm"
+                    : "text-[var(--charcoal)] hover:text-[var(--ink)]"
+                }`}
+              >
+                {f.label}
+              </button>
+            ))}
+          </div>
+          <div className="relative flex-1 min-w-[220px] max-w-md">
+            <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-[var(--ash)]" />
+            <input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search by URL or description"
+              className="w-full h-10 pl-11 pr-4 rounded-full bg-[var(--surface-card)] border border-[var(--hairline)] text-body-sm placeholder:text-[var(--ash)] focus:outline-none focus:border-[var(--hairline-strong)]"
+            />
+          </div>
         </div>
 
         {loading ? (
-          <div className="flex items-center justify-center py-24">
-            <div className="w-6 h-6 rounded-full animate-spin border-2 border-[#242728] border-t-white" />
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+            {[0, 1, 2, 3, 4, 5].map((i) => (
+              <div key={i} className="rounded-2xl bg-[var(--surface-card)] border border-[var(--hairline)] overflow-hidden">
+                <div className="aspect-[4/3] bg-[var(--surface-bone)] animate-pulse" />
+                <div className="p-5 space-y-2">
+                  <div className="h-4 w-2/3 rounded-full bg-[var(--surface-bone)] animate-pulse" />
+                  <div className="h-3 w-1/2 rounded-full bg-[var(--surface-bone)] animate-pulse" />
+                </div>
+              </div>
+            ))}
           </div>
         ) : filteredJobs.length === 0 ? (
-          <div className="flex flex-col items-center justify-center py-24 text-center">
-            <div className="w-16 h-16 rounded-lg flex items-center justify-center mb-6 bg-[#0d0d0d] border border-[#242728]">
-              <Film className="w-8 h-8 text-[#9c9c9d]" />
+          <div className="rounded-3xl bg-[var(--surface-card)] border border-[var(--hairline)] p-12 lg:p-20 text-center">
+            <div className="mx-auto w-16 h-16 rounded-2xl bg-[var(--surface-bone)] flex items-center justify-center mb-5">
+              <Film className="w-7 h-7 text-[var(--charcoal)]" />
             </div>
-            <h2 className="text-heading-lg text-[#f4f4f6] mb-2">No videos yet</h2>
-            <p className="text-body-sm text-[#9c9c9d] mb-6 max-w-sm">
-              Generate your first cinematic demo video by pasting a URL and describing the flow.
+            <h2 className="font-display text-[32px] leading-[1.05] font-bold tracking-tight mb-3">
+              {query || filter !== "all" ? "No videos match." : "Make something cinematic."}
+            </h2>
+            <p className="text-body-md text-[var(--charcoal)] max-w-md mx-auto mb-7">
+              {query || filter !== "all"
+                ? "Try clearing the search or switching filters."
+                : "Paste a URL, describe the flow, and we'll have your first cinematic demo ready in 2–5 minutes."}
             </p>
             <button
               onClick={() => router.push("/dashboard/new")}
-              className="px-6 py-3 rounded-md text-button-md bg-white text-black hover:bg-[#e8e8e8] transition-colors"
+              className="inline-flex items-center gap-2 h-12 px-6 rounded-full bg-[var(--primary)] text-white text-button-md font-semibold hover:bg-[var(--primary-deep)] transition-colors"
             >
-              Generate your first video
+              <Plus className="w-4 h-4" /> Generate your first video
             </button>
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {filteredJobs.map((job) => (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+            {filteredJobs.map((job, i) => (
               <div
                 key={job.id}
                 onClick={() => router.push(`/dashboard/jobs/${job.id}`)}
-                className="group p-5 rounded-lg transition-all cursor-pointer bg-[#0d0d0d] border border-[#242728] hover:bg-[#101111]"
+                className="group rounded-2xl bg-[var(--surface-card)] border border-[var(--hairline)] overflow-hidden cursor-pointer hover:shadow-[0_20px_40px_rgb(0_0_0/0.06)] transition-all"
               >
-                <div className="flex items-start justify-between mb-3">
-                  <Badge variant={job.status === "complete" ? "success" : job.status === "error" ? "error" : "info"} className="text-caption-sm">
-                    {STATUS_LABEL[job.status]}
-                  </Badge>
-                  <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                <div
+                  className="relative aspect-[4/3] overflow-hidden"
+                  style={{ background: SWATCHES[i % SWATCHES.length] }}
+                >
+                  <div className="absolute inset-0 grain opacity-25 mix-blend-overlay" />
+                  {job.status === "complete" && job.videoUrl ? (
+                    <div className="absolute inset-0 flex items-center justify-center">
+                      <div className="w-14 h-14 rounded-full bg-white/95 text-[var(--ink)] flex items-center justify-center shadow-[0_10px_30px_rgb(0_0_0/0.3)] group-hover:scale-110 transition-transform">
+                        <Play className="w-5 h-5 ml-0.5" fill="currentColor" />
+                      </div>
+                    </div>
+                  ) : job.status === "error" ? (
+                    <div className="absolute inset-0 bg-black/40 flex items-center justify-center">
+                      <span className="text-white/80 font-display text-[20px]">render failed</span>
+                    </div>
+                  ) : (
+                    <div className="absolute inset-0 flex items-center justify-center">
+                      <div className="px-3 py-1.5 rounded-full bg-white/95 text-[var(--ink)] text-caption-md font-mono inline-flex items-center gap-2">
+                        <span className="w-1.5 h-1.5 rounded-full bg-[var(--primary)] animate-pulse" />
+                        {STATUS_LABEL[job.status]}…
+                      </div>
+                    </div>
+                  )}
+                  <div className="absolute top-3 left-3">
+                    <Badge variant={statusVariant(job.status)}>{STATUS_LABEL[job.status]}</Badge>
+                  </div>
+                  <div className="absolute top-3 right-3 flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
                     {job.videoUrl && (
                       <>
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            window.open(job.videoUrl, "_blank");
-                          }}
-                          className="p-1.5 rounded-md transition-colors text-[#9c9c9d] hover:text-white"
-                          title="Watch"
-                        >
-                          <Play className="w-4 h-4" />
-                        </button>
-                        <button
-                          onClick={(e) => handleCopyLink(job.videoUrl!, e)}
-                          className="p-1.5 rounded-md transition-colors text-[#9c9c9d] hover:text-white"
-                          title="Copy link"
-                        >
-                          <Copy className="w-4 h-4" />
-                        </button>
-                        <a
-                          href={job.videoUrl}
-                          download
-                          onClick={(e) => e.stopPropagation()}
-                          className="p-1.5 rounded-md transition-colors inline-flex text-[#9c9c9d] hover:text-white"
-                          title="Download"
-                        >
-                          <Download className="w-4 h-4" />
-                        </a>
+                        <IconBtn onClick={(e) => handleCopyLink(job.videoUrl!, e)} title="Copy link"><Copy className="w-3.5 h-3.5" /></IconBtn>
+                        <a href={job.videoUrl} download onClick={(e) => e.stopPropagation()} className="w-8 h-8 inline-flex items-center justify-center rounded-full bg-white/95 text-[var(--ink)] hover:bg-white"><Download className="w-3.5 h-3.5" /></a>
                       </>
                     )}
-                    <button
-                      onClick={(e) => handleDelete(job.id, e)}
-                      className="p-1.5 rounded-md transition-colors text-[#9c9c9d] hover:text-white"
-                      title="Delete"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
+                    <IconBtn onClick={(e) => handleDelete(job.id, e)} title="Delete"><Trash2 className="w-3.5 h-3.5" /></IconBtn>
                   </div>
                 </div>
-                <p className="text-body-sm-strong text-white truncate mb-1">{job.description}</p>
-                <p className="text-caption-md text-[#9c9c9d] truncate mb-3">{job.url}</p>
-                <p className="text-caption-sm text-[#6a6b6c]">
-                  {new Date(job.createdAt).toLocaleDateString()}
-                </p>
+                <div className="p-5">
+                  <p className="text-body-sm-strong text-[var(--ink)] line-clamp-1 mb-1">{job.description}</p>
+                  <p className="text-caption-md text-[var(--charcoal)] font-mono truncate">{job.url}</p>
+                  <p className="mt-2 text-caption-sm text-[var(--ash)]">
+                    {new Date(job.createdAt).toLocaleDateString("en", { month: "short", day: "numeric", year: "numeric" })}
+                  </p>
+                </div>
               </div>
             ))}
           </div>
         )}
       </main>
     </div>
+  );
+}
+
+function IconBtn({ children, onClick, title }: { children: React.ReactNode; onClick: (e: React.MouseEvent) => void; title: string }) {
+  return (
+    <button
+      onClick={onClick}
+      title={title}
+      className="w-8 h-8 inline-flex items-center justify-center rounded-full bg-white/95 text-[var(--ink)] hover:bg-white transition-colors"
+    >
+      {children}
+    </button>
   );
 }

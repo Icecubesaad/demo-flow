@@ -1,552 +1,466 @@
 "use client";
 
 import Link from "next/link";
-import { CommandPaletteMockup } from "@/components/command-palette-mockup";
-import { WaitlistForm } from "@/components/waitlist-form";
+import { useState } from "react";
+import { PrimaryNav } from "@/components/primary-nav";
+import { Footer } from "@/components/footer";
 import {
-  Link2,
-  MessageSquare,
-  Film,
-  Zap,
-  Check,
-  ArrowRight,
-  Users,
-  Sparkles,
-  Globe,
-  ShoppingBag,
-  LayoutDashboard,
-  TrendingUp,
-  Mail,
+  ArrowRight, Sparkles, Film, Zap, Globe, Wand2, Lock, Check, Play,
+  ChevronDown, Layers, MousePointer2, Code2,
 } from "lucide-react";
 
-const WAITLIST_MODE = process.env.LAUNCH_MODE === "waitlist";
-
-const stats = [
-  { label: "All AI-powered", value: "200+", subtitle: "Automated browser actions with AI scripting" },
-  { label: "1200+ extensions", value: "1200+", subtitle: "Integrate with your favorite tools" },
+const showcases = [
+  { title: "Stripe pricing tour",   site: "stripe.com/pricing", swatch: "linear-gradient(135deg,#635bff,#0a2540)", duration: "0:42", tag: "SaaS",       tagVariant: "violet"  },
+  { title: "Linear feature reveal", site: "linear.app/method",  swatch: "linear-gradient(135deg,#5e6ad2,#26282f)", duration: "1:08", tag: "Workflow",  tagVariant: "blue"    },
+  { title: "Vercel deploy flow",    site: "vercel.com",         swatch: "linear-gradient(135deg,#000,#7c3aed)",    duration: "0:55", tag: "Dev tools", tagVariant: "dark"    },
+  { title: "Notion AI walkthrough", site: "notion.so/ai",       swatch: "linear-gradient(135deg,#ffd28a,#ec4899)", duration: "1:30", tag: "Productivity", tagVariant: "amber" },
+  { title: "Shopify storefront",    site: "shop.example.com",   swatch: "linear-gradient(135deg,#059669,#06b6d4)", duration: "0:48", tag: "E-commerce", tagVariant: "emerald"},
+  { title: "Figma file demo",       site: "figma.com/community", swatch: "linear-gradient(135deg,#f24e1e,#a259ff)", duration: "1:12", tag: "Design",     tagVariant: "pink"  },
 ];
 
 const features = [
-  {
-    title: "AI-powered scripting",
-    description: "Describe what you want to show in plain English. Our AI generates the perfect demo script automatically.",
-    icon: Sparkles,
-  },
-  {
-    title: "Cinematic motion blur",
-    description: "Professional motion blur and smooth zooms applied automatically. No video editing required.",
-    icon: Film,
-  },
-  {
-    title: "Works everywhere",
-    description: "Any public website works. Dynamic JS apps, SPAs, marketing sites — we handle it all.",
-    icon: Globe,
-  },
-  {
-    title: "Lightning fast",
-    description: "Most videos ready in 2-5 minutes. Priority rendering for Pro users.",
-    icon: Zap,
-  },
+  { icon: Wand2,  title: "Plain-English scripting", body: "Describe the demo in a sentence. Our agent plans, navigates, scrolls, and clicks like a human reviewer.",  accent: "var(--accent-violet)"  },
+  { icon: Film,   title: "Cinematic motion",        body: "Smooth zooms, parallax pans, motion blur and cursor easing — the look of a $5k Screen Studio cut, on autopilot.", accent: "var(--primary)" },
+  { icon: Globe,  title: "Works on any site",       body: "Public marketing pages, JS-heavy SPAs, or authenticated dashboards via cookie / Playwright storage state.", accent: "var(--accent-cyan)" },
+  { icon: Zap,    title: "2–5 minute renders",      body: "Background queue with priority lanes for paid tiers. We email you the moment your MP4 is ready to ship.",  accent: "var(--accent-amber)" },
+  { icon: Lock,   title: "Secrets stay yours",      body: "Auth payloads are encrypted at rest, used once, and discarded. We never log credentials or session cookies.", accent: "var(--accent-emerald)" },
+  { icon: Layers, title: "Up to 4K output",         body: "Pick laptop (1440×900), Full HD, QHD, or UHD. Perfect for landing pages, Twitter/X, or YouTube launches.",   accent: "var(--accent-pink)" },
 ];
 
-const extensions = [
-  { 
-    name: "Hacker News", 
-    description: "Browse and search Hacker News stories",
-    icon: "📰",
-    color: "#ff6600",
-    author: "Thomas Paul Mann"
-  },
-  { 
-    name: "Spotify", 
-    description: "Control Spotify playback and search",
-    icon: "🎵",
-    color: "#1DB954",
-    author: "Matteo Gauthier"
-  },
-  { 
-    name: "Figma", 
-    description: "Search and open Figma files",
-    icon: "🎨",
-    color: "#F24E1E",
-    author: "Jag Talon"
-  },
-  { 
-    name: "Linear", 
-    description: "Create and search Linear issues",
-    icon: "📋",
-    color: "#5E6AD2",
-    author: "Jono Hewitt"
-  },
-  { 
-    name: "Notion", 
-    description: "Search Notion pages and databases",
-    icon: "📝",
-    color: "#000000",
-    author: "Notion"
-  },
-  { 
-    name: "GitHub", 
-    description: "Search repositories and issues",
-    icon: "💻",
-    color: "#24292e",
-    author: "Raycast"
-  },
+const steps = [
+  { n: "01", title: "Paste your URL",   body: "Drop any public link — your landing page, a SaaS dashboard, an e-commerce storefront. Optionally inject auth.",
+    code: `demo.run({\n  url: "https://stripe.com/pricing",\n  prompt: "Scroll to the comparison table,\\n    hover the Pro plan, then\\n    click 'Start now'.",\n  resolution: "uhd"\n});` },
+  { n: "02", title: "We script the flow", body: "GPT-4-class agent translates your sentence into a deterministic Playwright recipe. Preview before render.",
+    code: `// auto-generated plan\n[\n  { type: "scroll",  to: "#pricing" },\n  { type: "hover",   sel: "[data-tier=pro]" },\n  { type: "wait",    ms: 800 },\n  { type: "click",   sel: "[data-cta=start]" }\n];` },
+  { n: "03", title: "Render & deliver", body: "Headless capture, Remotion timeline, motion-blur pass, S3 upload, email link. Ready in 2–5 minutes.",
+    code: `▸ capture     ✓  90/90 frames\n▸ remotion    ✓  encode 4K@60\n▸ blur-pass   ✓  cinematic\n▸ upload      ✓  s3://demoflow/…\n▸ email       ✓  you@team.io` },
 ];
 
 const plans = [
-  { 
-    name: "Free", 
-    price: "$0", 
-    period: "forever",
-    videos: "3 videos",
-    features: [
-      "3 lifetime videos",
-      "1440×900 resolution",
-      "Basic motion blur",
-      "Community support",
-      "Public video links"
-    ]
-  },
-  { 
-    name: "Pro", 
-    price: "$19", 
-    period: "per month",
-    videos: "10 videos/mo",
-    features: [
-      "10 videos per month",
-      "Up to 4K resolution",
-      "Advanced motion blur",
-      "Priority rendering",
-      "Email support",
-      "Custom branding",
-      "Private video links"
-    ],
-    featured: true
-  },
-  { 
-    name: "Business", 
-    price: "$49", 
-    period: "per month",
-    videos: "50 videos/mo",
-    features: [
-      "50 videos per month",
-      "Up to 4K resolution",
-      "Advanced motion blur",
-      "Priority rendering",
-      "Dedicated support",
-      "Custom branding",
-      "Team collaboration",
-      "API access"
-    ]
-  },
+  { name: "Hobby",  price: "$0",  period: "forever",  blurb: "Kick the tires with three lifetime renders.",                cta: "Start free", href: "/signup",
+    features: ["3 lifetime videos","1440×900 capture","Subtle DemoFlow watermark","Email delivery","Community support"], featured: false },
+  { name: "Pro",    price: "$19", period: "/month",   blurb: "For founders shipping launch trailers every week.",          cta: "Get Pro",    href: "/signup?plan=pro",
+    features: ["10 videos / month","Up to 4K UHD","No watermark","Priority render queue","Cinematic motion blur","Email + chat support"], featured: true },
+  { name: "Studio", price: "$49", period: "/month",   blurb: "Teams producing launch reels at scale.",                     cta: "Get Studio", href: "/signup?plan=studio",
+    features: ["50 videos / month","Up to 4K UHD","Custom branding","Team workspace (5 seats)","API access","Dedicated support"], featured: false },
 ];
 
-const comparisonFeatures = [
-  { name: "Videos per month", free: "3 lifetime", pro: "10", business: "50" },
-  { name: "Max resolution", free: "1440×900", pro: "4K", business: "4K" },
-  { name: "Motion blur", free: "Basic", pro: "Advanced", business: "Advanced" },
-  { name: "Rendering priority", free: "Standard", pro: "High", business: "Highest" },
-  { name: "Support", free: "Community", pro: "Email", business: "Dedicated" },
-  { name: "Custom branding", free: "—", pro: "✓", business: "✓" },
-  { name: "Team collaboration", free: "—", pro: "—", business: "✓" },
-  { name: "API access", free: "—", pro: "—", business: "✓" },
+const faqs = [
+  { q: "How fast is a render?", a: "Most videos finish in two to five minutes. Pro and Studio plans get a priority lane that typically halves wait time during launch peaks." },
+  { q: "Will it work on my dashboard behind a login?", a: "Yes — paste a Playwright `storageState.json` or a cookies array on the New Video screen. Credentials are encrypted at rest, used once, and never logged." },
+  { q: "Can I edit the timeline after?", a: "Not yet. The output is a polished MP4. Most users find the auto-direction good enough that no edit is needed; an in-app trimmer is on the roadmap." },
+  { q: "Which sites are supported?", a: "Anything that loads in Chromium — marketing pages, SPAs, Next.js, React, Vue, Angular, Webflow, Framer, Shopify, etc." },
+  { q: "What about commercial use?", a: "Every video you generate is yours. Pro and Studio plans drop the watermark; Studio also unlocks custom branding and API access." },
 ];
-
-const footerLinks = {
-  Product: [
-    { label: "Features", href: "#features" },
-    { label: "Pricing", href: "/pricing" },
-    { label: "Changelog", href: "#" },
-    { label: "Roadmap", href: "#" },
-  ],
-  "Use Cases": [
-    { label: "Marketing Sites", href: "#" },
-    { label: "SaaS Demos", href: "#" },
-    { label: "E-commerce", href: "#" },
-    { label: "Dashboards", href: "#" },
-  ],
-  Company: [
-    { label: "About", href: "#" },
-    { label: "Blog", href: "#" },
-    { label: "Careers", href: "#" },
-    { label: "Contact", href: "mailto:hello@demoflow.app" },
-  ],
-  Legal: [
-    { label: "Terms of Service", href: "/tos" },
-    { label: "Privacy Policy", href: "/privacy" },
-    { label: "Security", href: "#" },
-  ],
-};
 
 export default function Home() {
   return (
-    <div className="min-h-screen bg-[#07080a] text-white">
-      {/* Navigation */}
-      <nav className="sticky top-0 z-50 h-14 border-b border-[#242728] bg-[rgba(7,8,10,0.8)] backdrop-blur-md">
-        <div className="max-w-[1240px] mx-auto px-6 h-full flex items-center justify-between">
-          <Link href="/" className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-md bg-[#121212] border border-[#242728] flex items-center justify-center text-body-sm-strong">
-              DF
-            </div>
-            <span className="text-body-sm-strong">DemoFlow AI</span>
-          </Link>
-          
-          <div className="hidden md:flex items-center gap-6 text-body-sm-strong text-[#9c9c9d]">
-            <Link href="#features" className="hover:text-white transition-colors">Features</Link>
-            <Link href="#extensions" className="hover:text-white transition-colors">Examples</Link>
-            <Link href="/pricing" className="hover:text-white transition-colors">Pricing</Link>
-            <Link href="#faq" className="hover:text-white transition-colors">FAQ</Link>
-          </div>
-          
-          <div className="flex items-center gap-3">
-            <Link href="/login" className="text-body-sm-strong text-[#9c9c9d] hover:text-white transition-colors">
-              Sign in
-            </Link>
-            <Link
-              href="/signup"
-              className="inline-flex items-center justify-center h-9 px-4 rounded-md text-button-md bg-white text-black hover:bg-[#e8e8e8] transition-colors"
-            >
-              Get started
-            </Link>
-          </div>
-        </div>
-      </nav>
-
-      {/* Hero */}
-      <section className="relative px-6 pt-20 pb-12 overflow-hidden">
-        <div 
-          className="absolute inset-0 opacity-15 pointer-events-none"
-          style={{
-            background: "linear-gradient(135deg, #ff5757 0%, #a1131a 100%)",
-            clipPath: "polygon(0 0, 100% 0, 100% 25%, 0 45%)",
-          }}
-        />
-        
-        <div className="relative max-w-[1240px] mx-auto">
-          <div className="max-w-3xl mb-12">
-            <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-caption-sm mb-6 bg-[rgba(87,193,255,0.15)] border border-[rgba(255,255,255,0.08)]">
-              <Zap className="w-3.5 h-3.5 text-[#57c1ff]" />
-              <span className="text-[#57c1ff]">AI-Powered Video Generation</span>
-            </div>
-            
-            <h1 className="text-[72px] leading-[1.1] font-semibold mb-6 text-[#f4f4f6] tracking-tight">
-              Your shortcut to everything.
-            </h1>
-            
-            <p className="text-[20px] leading-[1.6] text-[#cdcdcd] mb-8 max-w-2xl">
-              Generate polished product demo videos from any URL. Describe what to show in plain English — we handle the rest.
-            </p>
-            
-            <div className="flex gap-3 flex-wrap">
-              {WAITLIST_MODE ? (
-                <div className="w-full max-w-md">
-                  <WaitlistForm />
-                </div>
-              ) : (
-                <>
-                  <Link
-                    href="/signup"
-                    className="inline-flex items-center justify-center h-10 px-6 rounded-md text-button-md bg-white text-black hover:bg-[#e8e8e8] transition-colors"
-                  >
-                    Get 3 free videos
-                  </Link>
-                  <Link
-                    href="#features"
-                    className="inline-flex items-center justify-center h-10 px-6 rounded-md text-button-md bg-[#101111] text-white hover:bg-[#121212] transition-colors border border-[#242728]"
-                  >
-                    See how it works
-                  </Link>
-                </>
-              )}
-            </div>
-          </div>
-
-          <div className="mt-16">
-            <CommandPaletteMockup />
-          </div>
-        </div>
-      </section>
-
-      {/* Built for the perfect tools */}
-      <section id="features" className="px-6 py-24 border-t border-[#242728]">
-        <div className="max-w-[1240px] mx-auto">
-          <div className="mb-16">
-            <p className="text-caption-sm uppercase tracking-wider text-[#9c9c9d] mb-4">CORE FEATURES</p>
-            <h2 className="text-[56px] leading-[1.1] font-medium text-[#f4f4f6] mb-6 max-w-2xl">
-              Built for the perfect tools.
-            </h2>
-            <p className="text-body-lg text-[#cdcdcd] max-w-2xl">
-              Raycast is a blazingly fast, totally extendable launcher. It lets you complete tasks, calculate, share common links, and much more.
-            </p>
-          </div>
-
-          {/* Stats */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-12">
-            {stats.map((stat) => (
-              <div key={stat.label} className="p-8 rounded-lg bg-[#0d0d0d] border border-[#242728]">
-                <div className="text-[48px] leading-[1.1] font-semibold text-white mb-2">{stat.value}</div>
-                <div className="text-heading-sm text-[#f4f4f6] mb-2">{stat.label}</div>
-                <p className="text-body-sm text-[#9c9c9d]">{stat.subtitle}</p>
-              </div>
-            ))}
-          </div>
-
-          {/* Features grid */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {features.map((feature) => (
-              <div
-                key={feature.title}
-                className="p-6 rounded-lg bg-[#0d0d0d] border border-[#242728] hover:bg-[#101111] transition-colors"
-              >
-                <div className="w-12 h-12 flex items-center justify-center rounded-md bg-[#121212] border border-[#242728] mb-4">
-                  <feature.icon className="w-6 h-6 text-[#57c1ff]" />
-                </div>
-                <h3 className="text-heading-sm text-[#f4f4f6] mb-2">{feature.title}</h3>
-                <p className="text-body-sm text-[#cdcdcd]">{feature.description}</p>
-              </div>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      {/* Explore extensions */}
-      <section id="extensions" className="px-6 py-24 border-t border-[#242728]">
-        <div className="max-w-[1240px] mx-auto">
-          <div className="flex items-center justify-between mb-12">
-            <div>
-              <h2 className="text-[48px] leading-[1.1] font-medium text-[#f4f4f6] mb-2">
-                Explore extensions.
-              </h2>
-              <p className="text-body-lg text-[#cdcdcd]">
-                See what's possible with DemoFlow
-              </p>
-            </div>
-            <div className="hidden md:flex items-center gap-2 text-body-sm text-[#9c9c9d]">
-              <button className="px-3 py-1.5 rounded-full bg-[#101111] text-white">Featured</button>
-              <button className="px-3 py-1.5 rounded-full hover:bg-[#101111] transition-colors">Popular</button>
-              <button className="px-3 py-1.5 rounded-full hover:bg-[#101111] transition-colors">Recent</button>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {extensions.map((ext) => (
-              <div
-                key={ext.name}
-                className="p-4 rounded-md bg-[#0d0d0d] border border-[#242728] hover:bg-[#101111] transition-colors flex items-center gap-4"
-              >
-                <div 
-                  className="w-12 h-12 rounded-md flex items-center justify-center text-2xl shrink-0"
-                  style={{ backgroundColor: ext.color + '20', border: '1px solid ' + ext.color + '40' }}
-                >
-                  {ext.icon}
-                </div>
-                <div className="flex-1 min-w-0">
-                  <h3 className="text-body-strong text-white mb-0.5">{ext.name}</h3>
-                  <p className="text-caption-md text-[#9c9c9d] truncate">{ext.description}</p>
-                  <p className="text-caption-sm text-[#6a6b6c] mt-1">by {ext.author}</p>
-                </div>
-                <button className="px-4 py-1.5 rounded-md text-button-md bg-[#101111] text-white hover:bg-[#121212] border border-[#242728] transition-colors shrink-0">
-                  Install
-                </button>
-              </div>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      {/* Pricing */}
-      <section className="px-6 py-24 border-t border-[#242728]">
-        <div className="max-w-[1240px] mx-auto">
-          <div className="text-center mb-16">
-            <h2 className="text-[48px] leading-[1.1] font-medium text-[#f4f4f6] mb-4">
-              Free for individuals.
-            </h2>
-            <p className="text-body-lg text-[#cdcdcd] max-w-2xl mx-auto">
-              Upgrade to unlock more videos and advanced features.
-            </p>
-          </div>
-          
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 max-w-5xl mx-auto mb-16">
-            {plans.map((plan) => (
-              <div
-                key={plan.name}
-                className={`p-6 rounded-lg border border-[#242728] ${
-                  plan.featured ? 'bg-[#101111]' : 'bg-[#0d0d0d]'
-                }`}
-              >
-                <div className="mb-6">
-                  <h3 className="text-heading-sm text-[#f4f4f6] mb-1">{plan.name}</h3>
-                  <div className="flex items-baseline gap-1 mb-1">
-                    <span className="text-[40px] leading-[1.1] font-semibold text-white">{plan.price}</span>
-                    <span className="text-body-sm text-[#9c9c9d]">{plan.period}</span>
-                  </div>
-                  <p className="text-body-sm text-[#9c9c9d]">{plan.videos}</p>
-                </div>
-                
-                <Link
-                  href={plan.featured ? "/signup" : "/pricing"}
-                  className={`block w-full text-center py-2.5 px-4 rounded-md text-button-md transition-colors mb-6 ${
-                    plan.featured 
-                      ? 'bg-white text-black hover:bg-[#e8e8e8]' 
-                      : 'bg-[#101111] text-white hover:bg-[#121212] border border-[#242728]'
-                  }`}
-                >
-                  {plan.featured ? 'Get started' : 'Learn more'}
-                </Link>
-                
-                <ul className="space-y-3">
-                  {plan.features.map((feature) => (
-                    <li key={feature} className="flex items-start gap-2 text-body-sm text-[#cdcdcd]">
-                      <Check className="w-4 h-4 text-[#59d499] shrink-0 mt-0.5" />
-                      <span>{feature}</span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            ))}
-          </div>
-
-          {/* Comparison table */}
-          <div className="overflow-x-auto">
-            <table className="w-full border-collapse">
-              <thead>
-                <tr className="border-b border-[#242728]">
-                  <th className="text-left py-4 px-4 text-body-sm-strong text-[#f4f4f6]">Feature</th>
-                  <th className="text-center py-4 px-4 text-body-sm-strong text-[#f4f4f6]">Free</th>
-                  <th className="text-center py-4 px-4 text-body-sm-strong text-[#f4f4f6]">Pro</th>
-                  <th className="text-center py-4 px-4 text-body-sm-strong text-[#f4f4f6]">Business</th>
-                </tr>
-              </thead>
-              <tbody>
-                {comparisonFeatures.map((feature, i) => (
-                  <tr key={feature.name} className={i !== comparisonFeatures.length - 1 ? "border-b border-[#242728]" : ""}>
-                    <td className="py-4 px-4 text-body-sm text-[#cdcdcd]">{feature.name}</td>
-                    <td className="py-4 px-4 text-body-sm text-[#9c9c9d] text-center">{feature.free}</td>
-                    <td className="py-4 px-4 text-body-sm text-[#9c9c9d] text-center">{feature.pro}</td>
-                    <td className="py-4 px-4 text-body-sm text-[#9c9c9d] text-center">{feature.business}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </section>
-
-      {/* FAQ */}
-      <section id="faq" className="px-6 py-24 border-t border-[#242728]">
-        <div className="max-w-3xl mx-auto">
-          <h2 className="text-[48px] leading-[1.1] font-medium text-[#f4f4f6] text-center mb-12">
-            Frequently asked questions
-          </h2>
-          
-          <div className="space-y-1">
-            {[
-              {
-                q: "How long does it take?",
-                a: "Most videos are ready in 2–5 minutes depending on the complexity of the flow and site load times."
-              },
-              {
-                q: "What sites work?",
-                a: "Any publicly accessible website works. We use a real browser to navigate, so dynamic JS-heavy apps are fully supported."
-              },
-              {
-                q: "Can I edit the video?",
-                a: "Not yet — the output is a polished MP4. We prioritize high-quality automated rendering so you don't need to edit."
-              },
-              {
-                q: "What about login-protected sites?",
-                a: "You can inject cookies or a Playwright storageState JSON to access authenticated pages safely."
-              },
-            ].map((faq) => (
-              <details
-                key={faq.q}
-                className="group bg-[#0d0d0d] border border-[#242728] rounded-md overflow-hidden"
-              >
-                <summary className="flex items-center justify-between p-5 cursor-pointer list-none select-none text-body-strong text-white hover:bg-[#101111] transition-colors">
-                  <span>{faq.q}</span>
-                  <ArrowRight className="w-5 h-5 text-[#9c9c9d] transition-transform group-open:rotate-90 shrink-0 ml-4" />
-                </summary>
-                <div className="px-5 pb-5 text-body-md text-[#cdcdcd] border-t border-[#242728]">
-                  <div className="pt-4">{faq.a}</div>
-                </div>
-              </details>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      {/* Final CTA */}
-      <section className="px-6 py-24 text-center border-t border-[#242728]">
-        <h2 className="text-[48px] leading-[1.1] font-medium text-[#f4f4f6] mb-4">
-          Ready to try it?
-        </h2>
-        <p className="text-body-lg text-[#cdcdcd] mb-8 max-w-lg mx-auto">
-          Get 3 free videos. No credit card required.
-        </p>
-        <Link
-          href="/signup"
-          className="inline-flex items-center justify-center h-10 px-8 rounded-md text-button-md bg-white text-black hover:bg-[#e8e8e8] transition-colors"
-        >
-          Get started for free →
-        </Link>
-      </section>
-
-      {/* Footer */}
-      <footer className="border-t border-[#242728] px-6 py-12">
-        {/* Red stripe echo */}
-        <div 
-          className="h-px w-full opacity-20 mb-12" 
-          style={{ background: "linear-gradient(90deg, #ff5757, #a1131a)" }} 
-        />
-        
-        <div className="max-w-[1240px] mx-auto">
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-8 mb-12">
-            {Object.entries(footerLinks).map(([category, links]) => (
-              <div key={category}>
-                <h3 className="text-body-sm-strong text-white mb-4">{category}</h3>
-                <ul className="space-y-3">
-                  {links.map((link) => (
-                    <li key={link.label}>
-                      <Link 
-                        href={link.href}
-                        className="text-body-sm text-[#9c9c9d] hover:text-white transition-colors"
-                      >
-                        {link.label}
-                      </Link>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            ))}
-          </div>
-
-          {/* Newsletter */}
-          <div className="flex flex-col md:flex-row items-center justify-between gap-6 pt-8 border-t border-[#242728]">
-            <div className="flex items-center gap-2">
-              <div className="w-8 h-8 rounded-md bg-[#121212] border border-[#242728] flex items-center justify-center text-body-sm-strong">
-                DF
-              </div>
-              <span className="text-body-sm-strong">DemoFlow AI</span>
-            </div>
-            
-            <div className="flex gap-2 w-full md:w-auto max-w-md">
-              <input
-                type="email"
-                placeholder="Enter your email"
-                className="flex-1 h-9 px-3 rounded-md bg-[#101111] border border-[#242728] text-body-sm text-white placeholder:text-[#6a6b6c] focus:outline-none focus:border-[rgba(255,255,255,0.16)]"
-              />
-              <button className="h-9 px-4 rounded-md text-button-md bg-white text-black hover:bg-[#e8e8e8] transition-colors whitespace-nowrap">
-                Subscribe
-              </button>
-            </div>
-            
-            <div className="text-caption-sm text-[#6a6b6c]">
-              © {new Date().getFullYear()} DemoFlow AI
-            </div>
-          </div>
-        </div>
-      </footer>
+    <div className="min-h-screen flex flex-col bg-[var(--canvas)] text-[var(--ink)]">
+      <PrimaryNav />
+      <Hero />
+      <LogoStrip />
+      <Features />
+      <HowItWorks />
+      <Showcase />
+      <Pricing />
+      <FAQ />
+      <FinalCTA />
+      <Footer />
     </div>
+  );
+}
+
+function Eyebrow({ children, tone = "light" }: { children: React.ReactNode; tone?: "light" | "dark" }) {
+  return (
+    <span
+      className="inline-flex items-center gap-2 h-6 px-3 rounded-full text-caption-md font-mono uppercase tracking-[0.1em]"
+      style={{
+        backgroundColor: tone === "dark" ? "rgb(255 255 255 / 0.08)" : "var(--surface-bone)",
+        color: tone === "dark" ? "var(--on-dark-mute)" : "var(--charcoal)",
+      }}
+    >
+      <Sparkles className="w-3 h-3" />
+      {children}
+    </span>
+  );
+}
+
+function Hero() {
+  return (
+    <section className="relative overflow-hidden">
+      <div className="hero-mesh absolute inset-0" aria-hidden />
+      <div className="absolute inset-0 grain opacity-20 mix-blend-overlay pointer-events-none" aria-hidden />
+
+      <div className="relative max-w-[1280px] mx-auto px-6 pt-16 pb-32 lg:pt-24 lg:pb-44">
+        <div className="inline-flex items-center gap-2 h-8 px-3 rounded-full bg-white/15 backdrop-blur-md border border-white/25 text-caption-md text-white">
+          <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
+          New — auto-direct cinematic motion in v2
+          <ArrowRight className="w-3.5 h-3.5" />
+        </div>
+
+        <h1 className="mt-8 text-display-xxl text-white max-w-[14ch]">
+          Demos that<br />
+          <span className="italic font-light tracking-tight">look directed.</span>
+        </h1>
+
+        <p className="mt-8 max-w-xl text-body-lg text-white/90">
+          DemoFlow turns a URL and a sentence into a Screen-Studio-grade product
+          video. No screen recording. No editing. No designer. Just cinema.
+        </p>
+
+        <div className="mt-10 flex flex-wrap items-center gap-3">
+          <Link href="/signup" className="inline-flex items-center justify-center h-12 px-6 rounded-full bg-white text-[var(--ink)] text-button-md font-semibold hover:bg-white/90 transition-colors shadow-[0_10px_30px_rgb(0_0_0/0.25)]">
+            Generate 3 free videos<ArrowRight className="w-4 h-4 ml-2" />
+          </Link>
+          <Link href="#how-it-works" className="inline-flex items-center justify-center h-12 px-6 rounded-full bg-black/30 backdrop-blur-md text-white text-button-md font-semibold border border-white/20 hover:bg-black/40 transition-colors">
+            <Play className="w-4 h-4 mr-2" />Watch the 60-sec demo
+          </Link>
+        </div>
+
+        <div className="mt-12 flex flex-wrap gap-x-6 gap-y-2 text-caption-md text-white/80">
+          <span className="inline-flex items-center gap-2"><Check className="w-3.5 h-3.5" /> No credit card</span>
+          <span className="inline-flex items-center gap-2"><Check className="w-3.5 h-3.5" /> 4K output</span>
+          <span className="inline-flex items-center gap-2"><Check className="w-3.5 h-3.5" /> Ready in minutes</span>
+        </div>
+
+        <div className="mt-16 lg:mt-20"><BrowserPreview /></div>
+      </div>
+
+      <div className="absolute inset-x-0 bottom-0 h-24 pointer-events-none" style={{ background: "linear-gradient(to bottom, transparent, var(--canvas))" }} aria-hidden />
+    </section>
+  );
+}
+
+function BrowserPreview() {
+  return (
+    <div className="relative mx-auto max-w-5xl">
+      <div className="absolute -inset-8 rounded-[40px] opacity-50 blur-3xl" style={{ background: "radial-gradient(50% 50% at 50% 50%, rgb(255 255 255 / 0.3), transparent)" }} aria-hidden />
+      <div className="relative rounded-2xl overflow-hidden bg-[var(--surface-dark)] shadow-[0_30px_80px_rgb(0_0_0/0.45)] ring-1 ring-white/10">
+        <div className="h-11 px-4 flex items-center gap-3 border-b border-white/10 bg-black/40">
+          <div className="flex gap-1.5">
+            <span className="w-3 h-3 rounded-full bg-[#ff5f57]" />
+            <span className="w-3 h-3 rounded-full bg-[#febc2e]" />
+            <span className="w-3 h-3 rounded-full bg-[#28c840]" />
+          </div>
+          <div className="flex-1 mx-4 h-7 px-3 rounded-full bg-white/5 border border-white/10 flex items-center gap-2 text-code-sm text-white/70">
+            <Lock className="w-3 h-3" />demoflow.app/preview/stripe-pricing
+          </div>
+          <span className="text-code-sm text-white/50 hidden md:inline">⌘ K</span>
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-[280px_1fr] min-h-[360px]">
+          <div className="p-5 border-b md:border-b-0 md:border-r border-white/10 bg-black/30 space-y-4">
+            <div>
+              <div className="text-caption-sm uppercase tracking-[0.1em] text-white/50 mb-2">URL</div>
+              <div className="px-3 py-2 rounded-lg bg-white/5 border border-white/10 text-code-md text-white/90">https://stripe.com/pricing</div>
+            </div>
+            <div>
+              <div className="text-caption-sm uppercase tracking-[0.1em] text-white/50 mb-2">Prompt</div>
+              <div className="px-3 py-2 rounded-lg bg-white/5 border border-white/10 text-code-md text-white/90 leading-relaxed">
+                Scroll to pricing, hover the Pro tier, then click <span className="text-[#ff9a7a]">Start now</span>.
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <div className="px-3 py-2 rounded-lg bg-white/5 border border-white/10">
+                <div className="text-caption-sm text-white/50">Resolution</div>
+                <div className="text-body-sm-strong text-white">4K UHD</div>
+              </div>
+              <div className="px-3 py-2 rounded-lg bg-white/5 border border-white/10">
+                <div className="text-caption-sm text-white/50">Length</div>
+                <div className="text-body-sm-strong text-white">~42s</div>
+              </div>
+            </div>
+            <button className="w-full h-11 rounded-full font-semibold text-button-md text-white" style={{ background: "linear-gradient(90deg,#ea2804 0%,#ec4899 60%,#f59e0b 100%)" }}>
+              Generate video
+            </button>
+          </div>
+          <div className="relative bg-gradient-to-br from-[#1a1a1f] to-black overflow-hidden min-h-[300px]">
+            <div className="absolute inset-6 rounded-xl shadow-[0_20px_60px_rgb(0_0_0/0.5)]" style={{ background: "linear-gradient(135deg,#635bff 0%,#0a2540 60%,#000 100%)" }} />
+            <div className="absolute inset-6 rounded-xl flex flex-col p-6">
+              <div className="flex items-center gap-2 text-white/80">
+                <span className="w-2 h-2 rounded-full bg-[#ff6a3d] animate-pulse" />
+                <span className="text-caption-sm font-mono">REC · 00:34 / 00:42</span>
+              </div>
+              <div className="mt-auto">
+                <div className="text-white/60 text-caption-md">Stripe / Pricing</div>
+                <div className="font-display text-white text-[28px] leading-[1.05] font-bold tracking-tight max-w-[14ch]">Start with the plan that fits.</div>
+              </div>
+              <MousePointer2 className="absolute right-16 bottom-20 w-6 h-6 text-white drop-shadow-[0_4px_10px_rgb(0_0_0/0.6)]" strokeWidth={2.5} />
+            </div>
+            <div className="absolute inset-x-6 bottom-3 h-1.5 rounded-full bg-white/10 overflow-hidden">
+              <div className="h-full rounded-full" style={{ width: "78%", background: "linear-gradient(90deg,#ea2804,#ec4899,#f59e0b)" }} />
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function LogoStrip() {
+  const wordmarks = ["stripe","linear","vercel","notion","figma","shopify","framer","webflow","supabase","anthropic","openai","cursor"];
+  const items = [...wordmarks, ...wordmarks];
+  return (
+    <section className="border-y border-[var(--hairline)] bg-[var(--surface-bone)] overflow-hidden">
+      <div className="max-w-[1280px] mx-auto px-6 py-6 flex items-center gap-8">
+        <div className="hidden md:block shrink-0 text-caption-md text-[var(--charcoal)] max-w-[160px] leading-snug">
+          Trusted by builders shipping launches at
+        </div>
+        <div className="relative flex-1 overflow-hidden">
+          <div className="marquee flex gap-12 w-max">
+            {items.map((w, i) => (
+              <span key={i} className="font-display text-[28px] font-bold text-[var(--ash)] tracking-tight whitespace-nowrap">{w}</span>
+            ))}
+          </div>
+          <div className="absolute inset-y-0 left-0 w-12 bg-gradient-to-r from-[var(--surface-bone)] to-transparent" />
+          <div className="absolute inset-y-0 right-0 w-12 bg-gradient-to-l from-[var(--surface-bone)] to-transparent" />
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function Features() {
+  return (
+    <section id="features" className="px-6 py-24 lg:py-32">
+      <div className="max-w-[1280px] mx-auto">
+        <div className="grid lg:grid-cols-2 gap-12 lg:gap-20 items-end mb-16">
+          <div>
+            <Eyebrow>What's inside</Eyebrow>
+            <h2 className="mt-4 text-display-xl">
+              Everything you'd ask<br />
+              <span style={{ color: "var(--primary)" }}>a film crew</span> for —<br />
+              minus the crew.
+            </h2>
+          </div>
+          <p className="text-body-lg text-[var(--body)] max-w-md lg:justify-self-end">
+            Six opinionated pieces, one quiet pipeline. Each feature lives in service of one outcome: a polished MP4 you'd actually post.
+          </p>
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          {features.map((f) => (
+            <div key={f.title} className="group relative rounded-2xl bg-[var(--surface-card)] border border-[var(--hairline)] p-7 hover:-translate-y-0.5 transition-all duration-300 hover:shadow-[0_20px_40px_rgb(0_0_0/0.06)]">
+              <div className="w-12 h-12 rounded-xl flex items-center justify-center mb-5 text-white" style={{ backgroundColor: f.accent }}>
+                <f.icon className="w-5 h-5" strokeWidth={2.5} />
+              </div>
+              <h3 className="text-heading-sm mb-2">{f.title}</h3>
+              <p className="text-body-md text-[var(--charcoal)]">{f.body}</p>
+            </div>
+          ))}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function HowItWorks() {
+  return (
+    <section id="how-it-works" className="bg-[var(--surface-dark)] text-[var(--on-dark)]">
+      <div className="max-w-[1280px] mx-auto px-6 py-24 lg:py-32">
+        <div className="grid lg:grid-cols-2 gap-12 lg:gap-16 items-end mb-16">
+          <div>
+            <Eyebrow tone="dark">How it works</Eyebrow>
+            <h2 className="mt-4 text-display-xl text-white">
+              Three steps. <br />
+              <span style={{ background: "linear-gradient(90deg,#ff6a3d,#ec4899,#f59e0b)", WebkitBackgroundClip: "text", WebkitTextFillColor: "transparent" }}>Zero edits.</span>
+            </h2>
+          </div>
+          <p className="text-body-lg text-white/75 max-w-md lg:justify-self-end">
+            From a one-liner to a finished cinematic MP4. Sit back while our agent runs Chromium, scripts the flow, and renders the timeline.
+          </p>
+        </div>
+        <div className="space-y-16 lg:space-y-24">
+          {steps.map((s, i) => (
+            <div key={s.n} className="grid lg:grid-cols-2 gap-10 lg:gap-16 items-center">
+              <div className={i % 2 === 1 ? "lg:order-2" : ""}>
+                <div className="font-mono text-code-sm text-white/50 mb-3 tracking-widest">STEP {s.n}</div>
+                <h3 className="font-display text-[40px] leading-[1.0] font-bold tracking-tight text-white mb-4">{s.title}</h3>
+                <p className="text-body-lg text-white/75 max-w-md">{s.body}</p>
+              </div>
+              <div className={i % 2 === 1 ? "lg:order-1" : ""}>
+                <div className="rounded-2xl bg-black/60 border border-white/10 overflow-hidden shadow-[0_20px_60px_rgb(0_0_0/0.4)]">
+                  <div className="flex items-center gap-2 px-4 h-9 border-b border-white/10 bg-black/40">
+                    <Code2 className="w-3.5 h-3.5 text-white/50" />
+                    <span className="text-code-sm text-white/60">demoflow.ts</span>
+                  </div>
+                  <pre className="px-6 py-5 overflow-x-auto font-mono text-code-md text-white/90 leading-[1.7]"><code>{s.code}</code></pre>
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function Showcase() {
+  return (
+    <section id="showcase" className="px-6 py-24 lg:py-32">
+      <div className="max-w-[1280px] mx-auto">
+        <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-6 mb-12">
+          <div>
+            <Eyebrow>Showcase</Eyebrow>
+            <h2 className="mt-4 text-display-xl">Built for every <span className="italic font-light">surface</span>.</h2>
+          </div>
+          <div className="flex items-center gap-1 overflow-x-auto -mx-2 px-2">
+            {["All","SaaS","Marketing","E-commerce","Dashboards","AI"].map((t, i) => (
+              <button key={t} className={`shrink-0 h-9 px-4 rounded-full text-button-sm border transition-colors ${i === 0 ? "bg-[var(--surface-dark)] text-white border-transparent" : "bg-[var(--surface-card)] text-[var(--ink)] border-[var(--hairline)] hover:bg-[var(--surface-bone)]"}`}>{t}</button>
+            ))}
+          </div>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+          {showcases.map((s) => <ShowcaseCard key={s.title} {...s} />)}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function ShowcaseCard({ title, site, swatch, duration, tag, tagVariant }: { title: string; site: string; swatch: string; duration: string; tag: string; tagVariant: string }) {
+  const variantStyles: Record<string, string> = {
+    violet: "bg-white/95 text-[#6d28d9]",
+    blue:   "bg-white/95 text-[#1d4ed8]",
+    dark:   "bg-black/85 text-white",
+    amber:  "bg-white/95 text-[#b45309]",
+    emerald:"bg-white/95 text-[#065f46]",
+    pink:   "bg-white/95 text-[#9d174d]",
+  };
+  return (
+    <div className="group rounded-2xl bg-[var(--surface-card)] border border-[var(--hairline)] overflow-hidden hover:shadow-[0_20px_40px_rgb(0_0_0/0.08)] transition-all duration-300">
+      <div className="relative aspect-[4/3] overflow-hidden" style={{ background: swatch }}>
+        <div className="absolute inset-0 grain opacity-30 mix-blend-overlay" />
+        <div className="absolute inset-0 flex items-center justify-center">
+          <div className="w-14 h-14 rounded-full bg-white/95 text-[var(--ink)] flex items-center justify-center shadow-[0_10px_30px_rgb(0_0_0/0.3)] group-hover:scale-110 transition-transform">
+            <Play className="w-5 h-5 ml-0.5" fill="currentColor" />
+          </div>
+        </div>
+        <div className="absolute top-3 left-3">
+          <span className={`inline-flex items-center h-6 px-2.5 rounded-full text-caption-sm font-semibold backdrop-blur-md ${variantStyles[tagVariant] ?? variantStyles.dark}`}>{tag}</span>
+        </div>
+        <div className="absolute bottom-3 right-3 px-2 py-0.5 rounded-full bg-black/60 text-white text-caption-sm font-mono">{duration}</div>
+      </div>
+      <div className="p-5">
+        <div className="text-heading-sm mb-1">{title}</div>
+        <div className="text-caption-md text-[var(--charcoal)] font-mono truncate flex items-center gap-1.5">
+          <Globe className="w-3 h-3 shrink-0" /> {site}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Pricing() {
+  return (
+    <section id="pricing" className="px-6 py-24 lg:py-32 bg-[var(--surface-bone)]">
+      <div className="max-w-[1280px] mx-auto">
+        <div className="text-center max-w-2xl mx-auto mb-16">
+          <Eyebrow>Pricing</Eyebrow>
+          <h2 className="mt-4 text-display-xl">Free to try. <br className="md:hidden" /><span style={{ color: "var(--primary)" }}>Cinematic to keep.</span></h2>
+          <p className="mt-6 text-body-lg text-[var(--body)]">Start with three free renders. Upgrade when you want 4K, no watermarks, and a priority lane.</p>
+        </div>
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 max-w-5xl mx-auto">
+          {plans.map((p) => <PricingCard key={p.name} plan={p} />)}
+        </div>
+        <div className="mt-12 text-center text-body-md text-[var(--charcoal)]">
+          Need 200+ videos / month, SSO, or a custom SLA?{" "}
+          <a href="mailto:hello@demoflow.app" className="text-[var(--link)] underline underline-offset-4 hover:text-[var(--primary-deep)]">Talk to sales</a>.
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function PricingCard({ plan }: { plan: (typeof plans)[number] }) {
+  if (plan.featured) {
+    return (
+      <div className="relative rounded-3xl p-8 text-white overflow-hidden bg-[var(--surface-dark)] shadow-[0_30px_60px_rgb(0_0_0/0.2)]">
+        <div className="absolute inset-0 colorful-mesh opacity-50" aria-hidden />
+        <div className="relative">
+          <div className="flex items-center justify-between mb-6">
+            <div className="font-display text-[48px] leading-none font-extrabold tracking-tight">{plan.name}</div>
+            <span className="inline-flex items-center h-7 px-3 rounded-full text-caption-md font-semibold" style={{ background: "var(--primary)", color: "white" }}>Most popular</span>
+          </div>
+          <p className="text-body-md text-white/75 mb-6 max-w-xs">{plan.blurb}</p>
+          <div className="flex items-baseline gap-1 mb-7">
+            <span className="font-display text-[56px] leading-none font-extrabold tracking-tight">{plan.price}</span>
+            <span className="text-body-md text-white/70">{plan.period}</span>
+          </div>
+          <Link href={plan.href} className="block text-center w-full h-12 leading-[3rem] rounded-full bg-white text-[var(--ink)] font-semibold text-button-md hover:bg-white/90 transition-colors">{plan.cta} →</Link>
+          <ul className="mt-7 space-y-3">
+            {plan.features.map((f) => (
+              <li key={f} className="flex gap-2.5 text-body-sm text-white/90">
+                <Check className="w-4 h-4 mt-0.5 shrink-0" style={{ color: "#ff9a7a" }} /><span>{f}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="rounded-3xl p-8 bg-[var(--surface-card)] border border-[var(--hairline)]">
+      <div className="font-display text-[48px] leading-none font-extrabold tracking-tight mb-6">{plan.name}</div>
+      <p className="text-body-md text-[var(--charcoal)] mb-6 max-w-xs">{plan.blurb}</p>
+      <div className="flex items-baseline gap-1 mb-7">
+        <span className="font-display text-[56px] leading-none font-extrabold tracking-tight">{plan.price}</span>
+        <span className="text-body-md text-[var(--charcoal)]">{plan.period}</span>
+      </div>
+      <Link href={plan.href} className="block text-center w-full h-12 leading-[3rem] rounded-full bg-[var(--surface-card)] border border-[var(--hairline-strong)] text-[var(--ink)] font-semibold text-button-md hover:bg-[var(--surface-bone)] transition-colors">{plan.cta}</Link>
+      <ul className="mt-7 space-y-3">
+        {plan.features.map((f) => (
+          <li key={f} className="flex gap-2.5 text-body-sm text-[var(--body)]">
+            <Check className="w-4 h-4 mt-0.5 shrink-0" style={{ color: "var(--success)" }} /><span>{f}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function FAQ() {
+  const [open, setOpen] = useState<number | null>(0);
+  return (
+    <section className="px-6 py-24 lg:py-32">
+      <div className="max-w-3xl mx-auto">
+        <div className="text-center mb-12">
+          <Eyebrow>FAQ</Eyebrow>
+          <h2 className="mt-4 text-display-lg">Quick answers.</h2>
+        </div>
+        <div className="space-y-3">
+          {faqs.map((f, i) => (
+            <button key={f.q} onClick={() => setOpen(open === i ? null : i)} className="w-full text-left rounded-2xl bg-[var(--surface-card)] border border-[var(--hairline)] p-6 hover:border-[var(--hairline-strong)]/40 transition-colors">
+              <div className="flex items-center justify-between gap-4">
+                <span className="text-heading-sm">{f.q}</span>
+                <ChevronDown className={`w-5 h-5 text-[var(--charcoal)] shrink-0 transition-transform ${open === i ? "rotate-180" : ""}`} />
+              </div>
+              {open === i && <p className="mt-3 text-body-md text-[var(--charcoal)] leading-relaxed">{f.a}</p>}
+            </button>
+          ))}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function FinalCTA() {
+  return (
+    <section className="px-6 pb-24">
+      <div className="max-w-[1280px] mx-auto">
+        <div className="relative rounded-[32px] overflow-hidden p-10 md:p-16 lg:p-20 bg-[var(--primary)] text-white">
+          <div className="absolute inset-0 colorful-mesh opacity-50" aria-hidden />
+          <div className="absolute inset-0 grain opacity-20 mix-blend-overlay" aria-hidden />
+          <div className="relative grid lg:grid-cols-[1fr_auto] gap-10 items-end">
+            <div>
+              <h2 className="text-display-xl text-white max-w-[18ch]">Ship a launch trailer<br /> by lunch.</h2>
+              <p className="mt-6 text-body-lg text-white/85 max-w-lg">Three free renders. No card. Two minutes from URL to MP4.</p>
+            </div>
+            <div className="flex flex-wrap gap-3">
+              <Link href="/signup" className="inline-flex items-center justify-center h-12 px-6 rounded-full bg-white text-[var(--ink)] text-button-md font-semibold hover:bg-white/90 transition-colors">Start free<ArrowRight className="w-4 h-4 ml-2" /></Link>
+              <Link href="/pricing" className="inline-flex items-center justify-center h-12 px-6 rounded-full bg-black/30 text-white text-button-md font-semibold border border-white/30 hover:bg-black/40 transition-colors">See pricing</Link>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
   );
 }
