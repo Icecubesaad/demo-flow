@@ -57,6 +57,7 @@ export interface StepInstruction {
 }
 
 export type JobStatus =
+  | "pending"
   | "generating_script"
   | "executing_flow"
   | "rendering_video"
@@ -74,4 +75,5 @@ export interface Job {
   error?: string;
   errorCode?: string;
   createdAt: number;
+  userId?: string;
 }

@@ -168,7 +168,7 @@ Respond with JSON only: {"ok": true} OR {"ok": false, "reason": "<one short sent
     clearTimeout(timeout);
 
     if (response.usage) {
-      trackOpenAICall("current", model, response.usage);
+      trackOpenAICall(model, response.usage);
     }
 
     const content = response.choices[0]?.message?.content?.trim() ?? "";

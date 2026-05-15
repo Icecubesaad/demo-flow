@@ -2,7 +2,6 @@ import { chromium, Browser, BrowserContext, Page, Locator } from "playwright";
 import { ActivitySegment, ClickEvent, EventLog, StepInstruction } from "@/remotion/types";
 import { resolveElementWithVision, verifyCoordinate, checkElementVisible } from "@/lib/vision-resolver";
 import { getAccessibilityTree, matchA11yNode } from "@/lib/a11y-tree";
-import { setJobIdForCostTracking } from "@/lib/cost-tracker";
 import { moderateScreenshot } from "@/lib/content-moderate";
 import { validateFlowOutcome } from "@/lib/quality-gate";
 import path from "path";
@@ -14,8 +13,20 @@ const CAPTURE_PRESETS = {
   qhd:    { width: 2560, height: 1440 }, // QHD — only for ultra-wide dashboards
   uhd:    { width: 3840, height: 2160 },
 } as const;
-const CAPTURE_TIER = (process.env.DEMOFLOW_CAPTURE_TIER ?? "laptop") as keyof typeof CAPTURE_PRESETS;
-const VIEWPORT = CAPTURE_PRESETS[CAPTURE_TIER];
+export type CaptureTier = keyof typeof CAPTURE_PRESETS;
+export type Viewport = { width: number; height: number };
+
+/**
+ * Resolve a capture viewport from an explicit tier (preferred), an env
+ * default, or the laptop fallback. Pure function — never reads/mutates
+ * process.env per request.
+ */
+export function resolveViewport(tier?: CaptureTier | string): Viewport {
+  const explicit = tier as CaptureTier | undefined;
+  if (explicit && explicit in CAPTURE_PRESETS) return CAPTURE_PRESETS[explicit];
+  const envTier = (process.env.DEMOFLOW_CAPTURE_TIER ?? "laptop") as CaptureTier;
+  return CAPTURE_PRESETS[envTier in CAPTURE_PRESETS ? envTier : "laptop"];
+}
 const VIDEOS_DIR = path.join(process.cwd(), "videos");
 const BROWSER_LAUNCH_TIMEOUT_MS = 20_000;
 
@@ -96,10 +107,11 @@ async function smartNavWait(page: Page): Promise<void> {
 
 async function makeContext(
   browser: Browser,
+  viewport: Viewport,
   auth?: AuthOptions,
   recordVideo?: { dir: string; size: { width: number; height: number } }
 ): Promise<BrowserContext> {
-  const opts: Record<string, unknown> = { viewport: VIEWPORT };
+  const opts: Record<string, unknown> = { viewport };
   if (recordVideo) {
     opts.recordVideo = recordVideo;
   }
@@ -171,7 +183,8 @@ function stripElementDescription(desc: string): string {
  */
 async function resolveElement(
   page: Page,
-  description: string
+  description: string,
+  viewport: Viewport
 ): Promise<{ x: number; y: number } | null> {
   const strippedDesc = stripElementDescription(description);
 
@@ -183,9 +196,9 @@ async function resolveElement(
       const EDGE_MARGIN = 50;
       const isNearEdge =
         visionResult.x < EDGE_MARGIN ||
-        visionResult.x > VIEWPORT.width - EDGE_MARGIN ||
+        visionResult.x > viewport.width - EDGE_MARGIN ||
         visionResult.y < EDGE_MARGIN ||
-        visionResult.y > VIEWPORT.height - EDGE_MARGIN;
+        visionResult.y > viewport.height - EDGE_MARGIN;
 
       if (isNearEdge && visionResult.confidence < 0.7) {
         console.log(
@@ -338,6 +351,7 @@ interface CursorWaypoint {
 // their positions, and builds the full cursor waypoint timeline.
 async function scoutPass(
   steps: StepInstruction[],
+  viewport: Viewport,
   onProgress?: (step: number, total: number) => void,
   auth?: AuthOptions,
   finalScreenshotPath?: string,
@@ -347,14 +361,14 @@ async function scoutPass(
     BROWSER_LAUNCH_TIMEOUT_MS,
     "Browser launch"
   );
-  const context = await makeContext(browser, auth);
+  const context = await makeContext(browser, viewport, auth);
   const page = await context.newPage();
 
   const waypoints: CursorWaypoint[] = [];
   const skippedSteps: Array<{ index: number; reason: string }> = [];
   const startTime = Date.now();
-  let currentX = VIEWPORT.width / 2;
-  let currentY = VIEWPORT.height / 2;
+  let currentX = viewport.width / 2;
+  let currentY = viewport.height / 2;
   let firstNavigate = true;
 
   // Cache for resolved coordinates per page
@@ -376,7 +390,7 @@ async function scoutPass(
       const target = step.description || step.selector;
       if (!target || coordCache.has(target)) continue;
       console.log(`[Scout] Pre-resolving: ${target}`);
-      const coord = await resolveElement(page, target);
+      const coord = await resolveElement(page, target, viewport);
       coordCache.set(target, coord);
     }
   }
@@ -398,8 +412,8 @@ async function scoutPass(
           }
           await smartNavWait(page);
           await dismissCookieBanner(page);
-          currentX = VIEWPORT.width / 2;
-          currentY = VIEWPORT.height / 2;
+          currentX = viewport.width / 2;
+          currentY = viewport.height / 2;
           waypoints.push({
             x: currentX, y: currentY,
             timestamp: Date.now() - startTime,
@@ -427,7 +441,7 @@ async function scoutPass(
           const target = step.description || step.selector;
           if (!target) break;
           console.log(`[Scout] Step ${i + 1}/${steps.length}: click → ${target}`);
-          const coord = coordCache.get(target) ?? await resolveElement(page, target);
+          const coord = coordCache.get(target) ?? await resolveElement(page, target, viewport);
           if (!coordCache.has(target)) coordCache.set(target, coord);
 
           if (coord) {
@@ -474,7 +488,7 @@ async function scoutPass(
           }
           await page.waitForTimeout(400);
           waypoints.push({
-            x: VIEWPORT.width / 2, y: VIEWPORT.height / 2,
+            x: viewport.width / 2, y: viewport.height / 2,
             timestamp: Date.now() - startTime,
             label: step.label || `scroll: ${pixels}px`,
             type: "scroll",
@@ -527,7 +541,7 @@ async function scoutPass(
           await page.waitForTimeout(500);
 
           waypoints.push({
-            x: VIEWPORT.width / 2, y: VIEWPORT.height / 2,
+            x: viewport.width / 2, y: viewport.height / 2,
             timestamp: Date.now() - startTime,
             label: step.label || `scrollTo: ${target}`,
             type: "scroll",
@@ -543,7 +557,7 @@ async function scoutPass(
           const target = step.description || step.selector;
           if (!target) break;
           console.log(`[Scout] Step ${i + 1}/${steps.length}: type → ${target}`);
-          const coord = coordCache.get(target) ?? await resolveElement(page, target);
+          const coord = coordCache.get(target) ?? await resolveElement(page, target, viewport);
           if (!coordCache.has(target)) coordCache.set(target, coord);
 
           if (coord) {
@@ -629,7 +643,7 @@ async function scoutPass(
         case "highlight": {
           const target = step.description!;
           console.log(`[Scout] Step ${i + 1}/${steps.length}: highlight → ${target}`);
-          const coord = coordCache.get(target) ?? await resolveElement(page, target);
+          const coord = coordCache.get(target) ?? await resolveElement(page, target, viewport);
           if (!coordCache.has(target)) coordCache.set(target, coord);
 
           if (coord) {
@@ -653,7 +667,7 @@ async function scoutPass(
         case "hover": {
           const target = step.description!;
           console.log(`[Scout] Step ${i + 1}/${steps.length}: hover → ${target}`);
-          const coord = coordCache.get(target) ?? await resolveElement(page, target);
+          const coord = coordCache.get(target) ?? await resolveElement(page, target, viewport);
           if (!coordCache.has(target)) coordCache.set(target, coord);
 
           if (coord) {
@@ -726,6 +740,7 @@ async function recordingPass(
   steps: StepInstruction[],
   waypoints: CursorWaypoint[],
   jobDir: string,
+  viewport: Viewport,
   auth?: AuthOptions
 ): Promise<{ videoPath: string; duration: number; retimedWaypoints: CursorWaypoint[]; activitySegments: ActivitySegment[] }> {
   const videoPath = path.join(jobDir, "raw.webm");
@@ -735,9 +750,9 @@ async function recordingPass(
     BROWSER_LAUNCH_TIMEOUT_MS,
     "Browser launch"
   );
-  const context = await makeContext(browser, auth, {
+  const context = await makeContext(browser, viewport, auth, {
     dir: jobDir,
-    size: VIEWPORT,
+    size: viewport,
   });
   const page = await context.newPage();
 
@@ -1205,6 +1220,7 @@ async function recordingPass(
 // ─── Main entry point ─────────────────────────────────────────────
 export interface ExecuteFlowOptions {
   flowDescription?: string;  // for post-scout validation; if absent, skip validation
+  captureTier?: CaptureTier | string; // per-job override; falls back to env default
 }
 
 export async function executeFlow(
@@ -1214,8 +1230,9 @@ export async function executeFlow(
   auth?: AuthOptions,
   options?: ExecuteFlowOptions
 ): Promise<ExecutionResult> {
-  // Set up cost tracking for this job
-  setJobIdForCostTracking(jobId);
+  // Resolve viewport per-job (no process.env mutation; safe under concurrency)
+  const viewport = resolveViewport(options?.captureTier);
+  console.log(`[Executor] Job ${jobId} viewport: ${viewport.width}x${viewport.height}`);
 
   const jobDir = path.join(VIDEOS_DIR, jobId);
   fs.mkdirSync(jobDir, { recursive: true });
@@ -1226,7 +1243,7 @@ export async function executeFlow(
 
   // Pass 1: Scout — resolve all elements, build cursor path
   console.log(`[Executor] === Scout pass ===`);
-  const scoutPromise = scoutPass(steps, onProgress, auth, finalShotPath);
+  const scoutPromise = scoutPass(steps, viewport, onProgress, auth, finalShotPath);
   const scoutTimeout = new Promise<{ waypoints: CursorWaypoint[]; skippedSteps: Array<{ index: number; reason: string }> }>((_, reject) =>
     setTimeout(() => reject(new Error("Scout pass timed out after 180s")), 180000)
   );
@@ -1252,7 +1269,7 @@ export async function executeFlow(
 
   // Pass 2: Recording — fast replay with video capture
   console.log(`[Executor] === Recording pass ===`);
-  const { duration, retimedWaypoints, activitySegments } = await recordingPass(steps, waypoints, jobDir, auth);
+  const { duration, retimedWaypoints, activitySegments } = await recordingPass(steps, waypoints, jobDir, viewport, auth);
   console.log(`[Executor] Recording complete: ${duration}ms, ${activitySegments.length} activity segments`);
 
   // Build event log from re-timed waypoints (Remotion uses these for cursor + zoom)
@@ -1269,7 +1286,7 @@ export async function executeFlow(
   const eventLog: EventLog = {
     events,
     duration,
-    viewport: VIEWPORT,
+    viewport,
     url: steps.find((s) => s.action === "navigate")?.url || "",
     activitySegments,
   };

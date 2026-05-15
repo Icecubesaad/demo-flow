@@ -156,7 +156,7 @@ async function generateScriptOpenAI(
 
     // Track usage for cost telemetry
     if (response.usage) {
-      trackOpenAICall("current", model, response.usage);
+      trackOpenAICall(model, response.usage);
     }
 
     const content = response.choices[0]?.message?.content;

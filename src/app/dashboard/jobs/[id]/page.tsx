@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { ArrowLeft, RotateCcw, Download, CheckCircle2, AlertCircle, Copy, Share2, Sparkles } from "lucide-react";
 
 type JobStatus =
+  | "pending"
   | "generating_script"
   | "executing_flow"
   | "rendering_video"
@@ -26,6 +27,7 @@ interface Job {
 }
 
 const STATUS_STEPS: { key: JobStatus; title: string; sub: string }[] = [
+  { key: "pending",              title: "Queued",              sub: "Waiting for a worker to pick up the job" },
   { key: "generating_script",    title: "AI scripting",        sub: "Reading your site & planning the flow" },
   { key: "executing_flow",       title: "Browser capture",     sub: "Headless Chromium recording the run" },
   { key: "rendering_video",      title: "Remotion render",     sub: "Encoding the cinematic timeline" },
@@ -34,6 +36,7 @@ const STATUS_STEPS: { key: JobStatus; title: string; sub: string }[] = [
 ];
 
 const STATUS_LABELS: Record<JobStatus, string> = {
+  pending: "Queued — waiting for a worker...",
   generating_script: "Analyzing your site...",
   executing_flow: "Recording user flow...",
   rendering_video: "Rendering cinematic video...",
@@ -43,6 +46,7 @@ const STATUS_LABELS: Record<JobStatus, string> = {
 };
 
 const STATUS_PROGRESS: Record<JobStatus, number> = {
+  pending: 2,
   generating_script: 15,
   executing_flow: 40,
   rendering_video: 75,

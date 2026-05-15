@@ -27,6 +27,7 @@ interface Usage {
 }
 
 const STATUS_LABEL: Record<JobStatus, string> = {
+  pending: "Queued",
   generating_script: "Scripting",
   executing_flow: "Capturing",
   rendering_video: "Rendering",

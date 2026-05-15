@@ -59,7 +59,7 @@ Be lenient. Normal e-commerce/dating/news/adult-themed-but-non-explicit content 
     });
 
     if (response.usage) {
-      trackOpenAICall("current", model, response.usage);
+      trackOpenAICall(model, response.usage);
     }
 
     const content = response.choices[0]?.message?.content;

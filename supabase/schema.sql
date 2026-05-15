@@ -22,7 +22,7 @@ CREATE TABLE IF NOT EXISTS profiles (
 CREATE TABLE IF NOT EXISTS jobs (
   id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
   user_id UUID NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
-  status TEXT NOT NULL DEFAULT 'generating_script' CHECK (status IN ('generating_script', 'executing_flow', 'rendering_video', 'applying_motion_blur', 'complete', 'error')),
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'generating_script', 'executing_flow', 'rendering_video', 'applying_motion_blur', 'complete', 'error')),
   progress INT NOT NULL DEFAULT 0,
   url TEXT NOT NULL,
   description TEXT NOT NULL,
@@ -31,10 +31,35 @@ CREATE TABLE IF NOT EXISTS jobs (
   error_message TEXT,
   error_code TEXT,
   duration_ms INT,
+  -- Idempotency: a client may send the same Idempotency-Key header to safely
+  -- retry; the API returns the existing jobId instead of creating a duplicate.
+  idempotency_key TEXT,
+  -- Worker bookkeeping for the in-process pending-job poller.
+  worker_id TEXT,
+  claimed_at TIMESTAMPTZ,
+  -- Job payload persisted so the worker (decoupled from the request) can
+  -- run the pipeline after the API route returns.
+  auth_payload JSONB,
+  capture_tier TEXT,
   completed_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ DEFAULT now(),
   updated_at TIMESTAMPTZ DEFAULT now()
 );
+
+-- Idempotency: at most one job per (user, key) when key is set.
+CREATE UNIQUE INDEX IF NOT EXISTS jobs_user_idempotency_key
+  ON jobs(user_id, idempotency_key)
+  WHERE idempotency_key IS NOT NULL;
+
+-- Fast pending-job lookup for the worker.
+CREATE INDEX IF NOT EXISTS jobs_pending_idx
+  ON jobs(created_at)
+  WHERE status = 'pending';
+
+-- Stale-job sweep on worker boot.
+CREATE INDEX IF NOT EXISTS jobs_in_flight_idx
+  ON jobs(claimed_at)
+  WHERE status IN ('generating_script','executing_flow','rendering_video','applying_motion_blur');
 
 -- Row Level Security policies
 ALTER TABLE profiles ENABLE ROW LEVEL SECURITY;
