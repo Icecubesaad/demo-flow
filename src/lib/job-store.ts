@@ -3,8 +3,10 @@ import { createAdminClient } from "@/lib/supabase-admin";
 import fs from "fs";
 import path from "path";
 
+import { getProjectRoot } from "@/lib/project-root";
+
 const TESTING = process.env.TESTING_MODE === "true";
-const JOBS_DIR = path.join(process.cwd(), "videos");
+const JOBS_DIR = path.join(getProjectRoot(), "videos");
 
 function jobPath(id: string): string {
   return path.join(JOBS_DIR, id, "job.json");
@@ -145,10 +147,9 @@ export async function updateJobInSupabase(
 }
 
 export function getJob(id: string): Job | undefined {
-  if (cache.has(id)) return cache.get(id);
   const job = readJobFile(id);
   if (job) cache.set(id, job);
-  return job;
+  return job || cache.get(id);
 }
 
 export function listJobs(): Job[] {

@@ -28,30 +28,7 @@ export async function GET(request: Request) {
     return NextResponse.json(jobs);
   }
 
-  // Get specific job — first try local cache, then verify ownership via Supabase
-  const job = getJob(jobId);
-  if (job) {
-    if (TESTING) {
-      // In testing mode, skip Supabase ownership check
-      return NextResponse.json(job);
-    }
-    // If local job has userId, we can verify ownership without Supabase
-    if (job.userId === userId) {
-      return NextResponse.json(job);
-    }
-    // Fallback: verify via Supabase
-    try {
-      const admin = createAdminClient();
-      const { data } = await admin.from("jobs").select("id").eq("id", jobId).eq("user_id", userId).single();
-      if (data) return NextResponse.json(job);
-    } catch {
-      // Supabase unavailable; trust local job if it exists
-      return NextResponse.json(job);
-    }
-  }
-
-  // Fallback: in multi-instance deployments (or after the local file cache
-  // has been cleared) the job may exist only in Supabase. Read it directly.
+  // In non-testing environments, try Supabase first as the single source of truth
   if (!TESTING) {
     try {
       const admin = createAdminClient();
@@ -74,8 +51,25 @@ export async function GET(request: Request) {
           createdAt: new Date(row.created_at).getTime(),
         });
       }
+    } catch (err) {
+      console.warn("[api/status] Supabase query failed, falling back to local files:", err);
+    }
+  }
+
+  // Get specific job — fallback to local cache/disk
+  const job = getJob(jobId);
+  if (job) {
+    if (TESTING || job.userId === userId) {
+      return NextResponse.json(job);
+    }
+    // Fallback: verify ownership via Supabase if userId doesn't match locally
+    try {
+      const admin = createAdminClient();
+      const { data } = await admin.from("jobs").select("id").eq("id", jobId).eq("user_id", userId).single();
+      if (data) return NextResponse.json(job);
     } catch {
-      // ignore
+      // Supabase unavailable; trust local job if it exists
+      return NextResponse.json(job);
     }
   }
 

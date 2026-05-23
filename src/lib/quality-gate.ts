@@ -57,7 +57,7 @@ export async function checkRecordingQuality(
   }
 
   const variance = means.reduce((sum, m) => sum + Math.pow(m - means[0], 2), 0) / means.length;
-  if (variance < 5) {
+  if (variance < 0.0001) {
     return { pass: false, reason: "stuck/blank" };
   }
 

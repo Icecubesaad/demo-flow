@@ -6,6 +6,7 @@ import { Job } from "@/remotion/types";
 import crypto from "crypto";
 import fs from "fs";
 import path from "path";
+import { getProjectRoot } from "@/lib/project-root";
 
 /**
  * In-process Supabase-polling worker for the DemoFlow pipeline.
@@ -63,7 +64,7 @@ async function fetchUserEmail(admin: ReturnType<typeof createAdminClient>, userI
  */
 function claimNextLocalJob(): JobRow | null {
   try {
-    const jobsDir = path.join(process.cwd(), "videos");
+    const jobsDir = path.join(getProjectRoot(), "videos");
     if (!fs.existsSync(jobsDir)) return null;
 
     const entries = fs.readdirSync(jobsDir, { withFileTypes: true });
@@ -204,7 +205,7 @@ async function sweepStaleJobs(attempt = 0): Promise<void> {
  */
 function sweepStaleLocalJobs(): void {
   try {
-    const jobsDir = path.join(process.cwd(), "videos");
+    const jobsDir = path.join(getProjectRoot(), "videos");
     if (!fs.existsSync(jobsDir)) return;
 
     const entries = fs.readdirSync(jobsDir, { withFileTypes: true });

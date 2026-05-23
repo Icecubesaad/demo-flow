@@ -4,10 +4,11 @@ import { resolveElementWithVision, verifyCoordinate, checkElementVisible } from 
 import { getAccessibilityTree, matchA11yNode } from "@/lib/a11y-tree";
 import { moderateScreenshot } from "@/lib/content-moderate";
 import { validateFlowOutcome } from "@/lib/quality-gate";
+import { getProjectRoot } from "@/lib/project-root";
 import path from "path";
 import fs from "fs";
 
-const CAPTURE_PRESETS = {
+export const CAPTURE_PRESETS = {
   laptop: { width: 1440, height: 900 },  // Laptop — content fills naturally, best for most sites
   hd:     { width: 1920, height: 1080 }, // Full HD — good for wide sites
   qhd:    { width: 2560, height: 1440 }, // QHD — only for ultra-wide dashboards
@@ -27,7 +28,8 @@ export function resolveViewport(tier?: CaptureTier | string): Viewport {
   const envTier = (process.env.DEMOFLOW_CAPTURE_TIER ?? "laptop") as CaptureTier;
   return CAPTURE_PRESETS[envTier in CAPTURE_PRESETS ? envTier : "laptop"];
 }
-const VIDEOS_DIR = path.join(process.cwd(), "videos");
+
+const VIDEOS_DIR = path.join(getProjectRoot(), "videos");
 const BROWSER_LAUNCH_TIMEOUT_MS = 20_000;
 
 function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
