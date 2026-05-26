@@ -10,6 +10,7 @@ import { GradientBackground } from "../components/GradientBackground";
 import { MacWindowFrame } from "../components/MacWindowFrame";
 import { ZoomTransform } from "../components/ZoomTransform";
 import { BlurredCursorLayer } from "../components/BlurredCursorLayer";
+import { DropdownOverlay } from "../components/DropdownOverlay";
 import { EndCard } from "../components/EndCard";
 import { EventLog } from "../types";
 
@@ -93,6 +94,16 @@ export const DemoVideo: React.FC<DemoVideoProps> = ({
                 height: finalContentHeight,
                 objectFit: "cover",
               }}
+            />
+
+            {/* Dropdown menu simulator overlay */}
+            <DropdownOverlay
+              events={eventLog.events}
+              durationMs={eventLog.duration}
+              viewportWidth={contentWidth}
+              viewportHeight={finalContentHeight}
+              recordingWidth={recordingViewport.width}
+              recordingHeight={recordingViewport.height}
             />
 
             {/* Cursor overlay on top of the video */}

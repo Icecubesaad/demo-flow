@@ -187,7 +187,7 @@ async function resolveElement(
   page: Page,
   description: string,
   viewport: Viewport
-): Promise<{ x: number; y: number } | null> {
+): Promise<{ x: number; y: number; boundingBox?: { x: number; y: number; width: number; height: number } } | null> {
   const strippedDesc = stripElementDescription(description);
 
   // 1. Try vision-grounded resolution (screenshot + GPT-4.1-mini)
@@ -210,7 +210,18 @@ async function resolveElement(
         console.log(
           `[Executor] Vision resolved "${description}" → (${visionResult.x}, ${visionResult.y}) conf=${visionResult.confidence.toFixed(2)}`
         );
-        return { x: visionResult.x, y: visionResult.y };
+        let boundingBox = undefined;
+        try {
+          boundingBox = await page.evaluate(({ x, y }) => {
+            const el = document.elementFromPoint(x, y);
+            if (el) {
+              const rect = el.getBoundingClientRect();
+              return { x: rect.x, y: rect.y, width: rect.width, height: rect.height };
+            }
+            return null;
+          }, { x: visionResult.x, y: visionResult.y });
+        } catch {}
+        return { x: visionResult.x, y: visionResult.y, boundingBox: boundingBox || undefined };
       }
     }
     if (visionResult) {
@@ -322,15 +333,19 @@ async function resolveElement(
 }
 
 /**
- * Get the center coordinates of a locator.
+ * Get the center coordinates of a locator, plus the full bounding box.
  */
 async function getLocatorCenter(
   locator: Locator
-): Promise<{ x: number; y: number } | null> {
+): Promise<{ x: number; y: number; boundingBox?: { x: number; y: number; width: number; height: number } } | null> {
   try {
     const box = await locator.boundingBox({ timeout: 3000 });
     if (!box) return null;
-    return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    return {
+      x: box.x + box.width / 2,
+      y: box.y + box.height / 2,
+      boundingBox: { x: box.x, y: box.y, width: box.width, height: box.height },
+    };
   } catch {
     return null;
   }
@@ -343,9 +358,15 @@ interface CursorWaypoint {
   y: number;
   timestamp: number; // ms from start of recording
   label?: string;
-  type?: "click" | "type" | "navigate" | "scroll" | "screenshot" | "highlight" | "follow" | "hover";
+  type?: "click" | "type" | "navigate" | "scroll" | "screenshot" | "highlight" | "follow" | "hover" | "select";
   typingDuration?: number;
   duration?: number;
+  // ── Select overlay fields ──
+  options?: string[];
+  selectedValue?: string;
+  selectDuration?: number;
+  // ── Bounding box for zoom panning ──
+  boundingBox?: { x: number; y: number; width: number; height: number };
 }
 
 // ─── Scout pass ──────────────────────────────────────────────────
@@ -452,6 +473,7 @@ async function scoutPass(
               timestamp: Date.now() - startTime,
               label: step.label || `click: ${target}`,
               type: "click",
+              boundingBox: coord.boundingBox,
             });
             currentX = coord.x;
             currentY = coord.y;
@@ -570,6 +592,7 @@ async function scoutPass(
               label: step.label || `type into: ${target}`,
               type: "type",
               typingDuration,
+              boundingBox: coord.boundingBox,
             });
             currentX = coord.x;
             currentY = coord.y;
@@ -655,6 +678,7 @@ async function scoutPass(
               label: `highlight: ${target}`,
               type: "highlight",
               duration: step.duration ?? 2000,
+              boundingBox: coord.boundingBox,
             });
             currentX = coord.x;
             currentY = coord.y;
@@ -678,6 +702,7 @@ async function scoutPass(
               timestamp: Date.now() - startTime,
               label: step.label || `hover: ${target}`,
               type: "hover",
+              boundingBox: coord.boundingBox,
             });
             currentX = coord.x;
             currentY = coord.y;
@@ -693,9 +718,47 @@ async function scoutPass(
         case "select": {
           const target = step.description!, value = step.value!;
           console.log(`[Scout] Step ${i + 1}/${steps.length}: select "${value}" from "${target}"`);
-          try { await page.getByLabel(target).selectOption({ label: value }); }
-          catch { try { await page.locator("select").filter({ hasText: target }).first().selectOption({ label: value }); }
-                  catch (e) { console.warn(`[Scout] Select failed: ${e}`); skippedSteps.push({ index: i, reason: "select failed" }); } }
+
+          // Resolve the <select> element's position and extract its options
+          let selectLocator = page.getByLabel(target);
+          let selectCount = await selectLocator.count().catch(() => 0);
+          if (!selectCount) {
+            selectLocator = page.locator("select").filter({ hasText: target }).first();
+            selectCount = await selectLocator.count().catch(() => 0);
+          }
+
+          if (selectCount > 0) {
+            const coord = await getLocatorCenter(selectLocator);
+            if (coord) {
+              // Extract option labels from the <select> element
+              const optionLabels = await selectLocator.locator("option").allTextContents().catch(() => [] as string[]);
+
+              // Perform the selection
+              try { await selectLocator.selectOption({ label: value }); }
+              catch (e) { console.warn(`[Scout] Select failed: ${e}`); }
+
+              const selectDuration = 1200; // animation duration for overlay
+              waypoints.push({
+                x: coord.x,
+                y: coord.y,
+                timestamp: Date.now() - startTime,
+                label: `select: ${value}`,
+                type: "select",
+                options: optionLabels.filter(Boolean),
+                selectedValue: value,
+                selectDuration,
+                boundingBox: coord.boundingBox,
+              });
+              currentX = coord.x;
+              currentY = coord.y;
+            } else {
+              console.warn(`[Scout] Could not get coords for select target: ${target}`);
+              skippedSteps.push({ index: i, reason: "select coords failed" });
+            }
+          } else {
+            console.warn(`[Scout] Could not locate select target: ${target}`);
+            skippedSteps.push({ index: i, reason: "select element not found" });
+          }
           await page.waitForTimeout(300);
           break;
         }
@@ -1173,10 +1236,46 @@ async function recordingPass(
         case "select": {
           const target = step.description!, value = step.value!;
           console.log(`[Recording] Step select: "${value}" from "${target}"`);
+
+          // Peek at the scout waypoint for its coordinates
+          const selectWpIdx = waypointIdx;
+          if (selectWpIdx >= waypoints.length) {
+            console.warn(`[Recording] No waypoint for select: ${target}, skipping`);
+            break;
+          }
+          const selectScoutWp = waypoints[selectWpIdx];
+
+          let selectX = selectScoutWp.x;
+          let selectY = selectScoutWp.y;
+
+          // Consume the waypoint (timestamp matches visible action start)
+          consumeWaypoint();
+          const lastRetimed = retimedWaypoints[retimedWaypoints.length - 1];
+          if (lastRetimed) {
+            lastRetimed.x = selectX;
+            lastRetimed.y = selectY;
+          }
+
+          const selectActivityStart = Date.now() - startTime;
+
+          // Move cursor to select element and click it (to open/focus it)
+          await page.mouse.move(selectX, selectY, { steps: 15 });
+          await page.mouse.click(selectX, selectY);
+          await page.waitForTimeout(100);
+
           try { await page.getByLabel(target).selectOption({ label: value }); }
           catch { try { await page.locator("select").filter({ hasText: target }).first().selectOption({ label: value }); }
                   catch (e) { console.warn(`[Recording] Select failed: ${e}`); } }
-          await page.waitForTimeout(300);
+
+          // Hold for the duration of the dropdown overlay animation
+          const selectDur = lastRetimed?.selectDuration || 1200;
+          await page.waitForTimeout(selectDur);
+
+          activitySegments.push({
+            startMs: selectActivityStart,
+            endMs: Date.now() - startTime,
+            label: `select: ${value}`,
+          });
           break;
         }
 
@@ -1283,6 +1382,11 @@ export async function executeFlow(
     type: wp.type,
     typingDuration: wp.typingDuration,
     causedNavigation: (wp as any).causedNavigation || undefined,
+    duration: wp.duration,
+    options: wp.options,
+    selectedValue: wp.selectedValue,
+    selectDuration: wp.selectDuration,
+    boundingBox: wp.boundingBox,
   }));
 
   const eventLog: EventLog = {

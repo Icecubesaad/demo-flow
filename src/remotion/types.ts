@@ -3,10 +3,16 @@ export interface ClickEvent {
   y: number;
   timestamp: number;
   label?: string;
-  type?: "click" | "type" | "navigate" | "scroll" | "screenshot" | "highlight" | "follow" | "hover";
+  type?: "click" | "type" | "navigate" | "scroll" | "screenshot" | "highlight" | "follow" | "hover" | "select";
   typingDuration?: number; // ms the typing takes (for zoom to stay during typing)
   causedNavigation?: boolean; // true if this click triggered a page redirect
   duration?: number; // ms to dwell/zoom for highlight events
+  // ── Select overlay fields ──
+  options?: string[]; // dropdown option labels (for DropdownOverlay)
+  selectedValue?: string; // which option was selected
+  selectDuration?: number; // ms the dropdown animation takes
+  // ── Bounding box for zoom panning ──
+  boundingBox?: { x: number; y: number; width: number; height: number }; // element bbox in recording coords
 }
 
 /**
