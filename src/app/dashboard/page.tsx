@@ -6,7 +6,7 @@ import DashboardNavbar from "@/components/dashboard-navbar";
 import { Badge } from "@/components/ui/badge";
 import { Play, Trash2, Copy, Download, Film, Plus, Search, Sparkles } from "lucide-react";
 
-type JobStatus = "generating_script" | "executing_flow" | "rendering_video" | "applying_motion_blur" | "complete" | "error";
+type JobStatus = "pending" | "generating_script" | "executing_flow" | "rendering_video" | "applying_motion_blur" | "complete" | "error";
 
 interface Job {
   id: string;

@@ -48,7 +48,7 @@ ABSOLUTE RULE — FOLLOW THE USER'S DESCRIPTION EXACTLY:
 - DO NOT add scroll steps unless the user explicitly says "scroll".
 - DO NOT add hover steps unless the user explicitly says "hover".
 - If the user describes 3 actions, output exactly 3 action steps (plus structural wait/screenshot steps).
-- NEVER add extra clicks, extra scrolls, or extra navigation beyond what the user described.
+- ALWAYS use a single "select" action for any dropdown menu, listbox, or choice selection (works for both native HTML select elements and custom dropdown components). DO NOT split option selection into separate click actions (e.g. click dropdown trigger, then click option).
 
 Step types:
 1. { "action": "navigate", "url": "https://..." } — always first
@@ -62,7 +62,7 @@ Step types:
 9. { "action": "highlight", "description": "AI response", "duration": 2000, "label": "Highlight response" } — zoom into an element WITHOUT clicking, for visual emphasis.
 10. { "action": "submit", "label": "Press Enter" } — press Enter on focused element. Use after "type" to submit forms.
 11. { "action": "hover", "description": "Pricing menu item", "duration": 1000, "label": "Hover over Pricing" } — move cursor over element to reveal hover-only menus.
-12. { "action": "select", "description": "Country dropdown", "text": "United States", "label": "Select United States" } — pick option from a <select> dropdown.
+12. { "action": "select", "description": "Country dropdown", "text": "United States", "label": "Select United States" } — pick option from a dropdown (works for both native <select> and custom dropdown components).
 13. { "action": "keyCombo", "text": "Control+K", "label": "Open command palette" } — keyboard shortcut.
 
 CRITICAL — "scroll" vs "scrollTo":
@@ -161,6 +161,7 @@ async function generateScriptOpenAI(
       description: z.string().optional(),
       selector: z.string().optional(),
       text: z.string().optional(),
+      value: z.string().optional(),
       pixels: z.number().optional(),
       duration: z.number().optional(),
       label: z.string().optional(),

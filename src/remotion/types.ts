@@ -25,6 +25,14 @@ export interface ActivitySegment {
   label: string;   // human-readable label for debugging
 }
 
+export interface TrimSegment {
+  originalStart: number;
+  originalEnd: number;
+  trimmedStart: number;
+  trimmedEnd: number;
+  type: "keep" | "gap";
+}
+
 export interface EventLog {
   events: ClickEvent[];
   duration: number;
@@ -34,7 +42,9 @@ export interface EventLog {
   };
   url: string;
   activitySegments?: ActivitySegment[]; // recorded activity windows for dead-time trimming
+  trimSegments?: TrimSegment[];
 }
+
 
 export interface ZoomKeyframe {
   frame: number;
@@ -54,6 +64,7 @@ export interface StepInstruction {
   description?: string; // semantic description like "Get Started button" — resolved by AI at runtime
   url?: string;
   value?: string;
+  text?: string; // alias for value, used by LLM for select/keyCombo actions
   pixels?: number;
   duration?: number;
   label?: string;

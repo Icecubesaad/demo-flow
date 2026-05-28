@@ -270,9 +270,44 @@ export async function trimDeadTime(
     throw new Error(`[Trim] recording.mp4 not found at: ${inputPath}`);
   }
 
-  // Speed-ramp trimming is DISABLED because FFmpeg setpts causes frame-level
-  // timing drift that desyncs cursor/zoom overlays from the underlying video.
-  // We keep the raw recording to ensure perfect sync between events and video.
-  console.log(`[Trim] Speed-ramp trimming disabled for sync accuracy`);
-  return { trimmedVideoPath: inputPath, trimmedEventLog: eventLog };
+  const durationMs = eventLog.duration;
+  const activitySegments = eventLog.activitySegments || [];
+
+  console.log(`[Trim] Analyzing dead-time trimming for ${durationMs}ms with ${activitySegments.length} activity segments`);
+
+  const segments = computeSegments(activitySegments, durationMs);
+  console.log(`[Trim] Computed segments:`, segments);
+
+  const remappedEvents = remapTimestamps(eventLog.events, segments);
+  const remappedActivitySegments = remapActivitySegments(activitySegments, segments);
+
+  // Calculate final trimmed duration and populate trimSegments metadata
+  let trimmedDurationSec = 0;
+  const trimSegments = [];
+
+  for (const seg of segments) {
+    const duration = seg.end - seg.start;
+    const trimmedDuration = seg.type === "gap" ? duration / GAP_SPEED_FACTOR : duration;
+
+    trimSegments.push({
+      originalStart: seg.start,
+      originalEnd: seg.end,
+      trimmedStart: trimmedDurationSec,
+      trimmedEnd: trimmedDurationSec + trimmedDuration,
+      type: seg.type,
+    });
+
+    trimmedDurationSec += trimmedDuration;
+  }
+
+  const trimmedEventLog: EventLog = {
+    ...eventLog,
+    events: remappedEvents,
+    duration: Math.round(trimmedDurationSec * 1000),
+    activitySegments: remappedActivitySegments,
+    trimSegments,
+  };
+
+  console.log(`[Trim] Trimming analysis completed. Trimmed duration: ${trimmedEventLog.duration}ms (original: ${durationMs}ms)`);
+  return { trimmedVideoPath: inputPath, trimmedEventLog };
 }

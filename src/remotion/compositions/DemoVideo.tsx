@@ -87,14 +87,43 @@ export const DemoVideo: React.FC<DemoVideoProps> = ({
             activitySegments={eventLog.activitySegments}
           >
             {/* Raw browser recording */}
-            <Video
-              src={staticFile(videoSrc)}
-              style={{
-                width: contentWidth,
-                height: finalContentHeight,
-                objectFit: "cover",
-              }}
-            />
+            {eventLog.trimSegments && eventLog.trimSegments.length > 0 ? (
+              eventLog.trimSegments.map((seg, idx) => {
+                const startFrame = Math.round(seg.trimmedStart * 30);
+                const endFrame = Math.round(seg.trimmedEnd * 30);
+                const durationInFrames = Math.max(1, endFrame - startFrame);
+                const startFromFrames = Math.round(seg.originalStart * 30);
+                const playbackRate = seg.type === "gap" ? 4 : 1;
+
+                return (
+                  <Sequence
+                    key={idx}
+                    from={startFrame}
+                    durationInFrames={durationInFrames}
+                  >
+                    <Video
+                      src={staticFile(videoSrc)}
+                      startFrom={startFromFrames}
+                      playbackRate={playbackRate}
+                      style={{
+                        width: contentWidth,
+                        height: finalContentHeight,
+                        objectFit: "cover",
+                      }}
+                    />
+                  </Sequence>
+                );
+              })
+            ) : (
+              <Video
+                src={staticFile(videoSrc)}
+                style={{
+                  width: contentWidth,
+                  height: finalContentHeight,
+                  objectFit: "cover",
+                }}
+              />
+            )}
 
             {/* Dropdown menu simulator overlay */}
             <DropdownOverlay

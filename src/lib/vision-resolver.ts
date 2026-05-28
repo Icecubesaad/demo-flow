@@ -71,7 +71,7 @@ async function getPageElementHints(page: Page): Promise<ElementHint[]> {
       x: number; y: number; w: number; h: number;
     }> = [];
     const selectors =
-      'a, button, input, textarea, select, [role="button"], [role="link"], [role="tab"], h1, h2, h3, [onclick]';
+      'a, button, input, textarea, select, [role="button"], [role="link"], [role="tab"], [role="option"], [role="menuitem"], h1, h2, h3, [onclick], li, .custom-dropdown-item, [class*="dropdown-item"], [class*="select-option"]';
     document.querySelectorAll(selectors).forEach((el, idx) => {
       const htmlEl = el as HTMLElement;
       const text = (htmlEl.textContent || "").trim().slice(0, 80);
