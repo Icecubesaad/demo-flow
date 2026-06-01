@@ -102,10 +102,8 @@ export function computeCursorState(
           width: mapX(firstTarget.boundingBox.width),
           height: mapY(firstTarget.boundingBox.height),
         };
-        if (firstTarget.type === "type") {
-          zoomTargetX = targetBBox.x + 40;
-          zoomTargetY = targetBBox.y + targetBBox.height / 2;
-        }
+        zoomTargetX = targetBBox.x + targetBBox.width / 2;
+        zoomTargetY = targetBBox.y + targetBBox.height / 2;
       }
 
       return {
@@ -146,12 +144,14 @@ export function computeCursorState(
   if (nextIdx < targets.length) {
     const nextTarget = targets[nextIdx];
     const currentTarget = targets[lastIdx];
+    let settleMs = 200;
+    if (currentTarget.label && currentTarget.label.startsWith("open dropdown")) {
+      settleMs = 1000; // Bumped up from 500ms to 1s pause after dropdown trigger click
+    }
 
-    // Don't start moving to next target until the current action is complete.
-    // For type events, that means waiting until typing finishes.
     const currentActionEnd = currentTarget.type === "type" && currentTarget.typingDuration
       ? currentTarget.timestamp + currentTarget.typingDuration + 300 // +300ms settle after typing
-      : currentTarget.timestamp + 200; // +200ms settle after click
+      : currentTarget.timestamp + settleMs;
 
     // Calculate available gap between current action end and next event
     const availableGap = nextTarget.timestamp - currentActionEnd;
@@ -212,10 +212,8 @@ export function computeCursorState(
           width: mapX(nextTarget.boundingBox.width),
           height: mapY(nextTarget.boundingBox.height),
         };
-        if (nextTarget.type === "type") {
-          zoomTargetX = targetBBox.x + 40;
-          zoomTargetY = targetBBox.y + targetBBox.height / 2;
-        }
+        zoomTargetX = targetBBox.x + targetBBox.width / 2;
+        zoomTargetY = targetBBox.y + targetBBox.height / 2;
       }
 
       return {
@@ -259,10 +257,8 @@ export function computeCursorState(
       width: mapX(lastTarget.boundingBox.width),
       height: mapY(lastTarget.boundingBox.height),
     };
-    if (lastTarget.type === "type") {
-      zoomTargetX = targetBBox.x + 40;
-      zoomTargetY = targetBBox.y + targetBBox.height / 2;
-    }
+    zoomTargetX = targetBBox.x + targetBBox.width / 2;
+    zoomTargetY = targetBBox.y + targetBBox.height / 2;
   }
 
   // Cursor is stationary at the last target

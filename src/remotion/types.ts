@@ -7,14 +7,29 @@ export interface ClickEvent {
   typingDuration?: number; // ms the typing takes (for zoom to stay during typing)
   causedNavigation?: boolean; // true if this click triggered a page redirect
   duration?: number; // ms to dwell/zoom for highlight events
+  value?: string; // typed value (to determine text length in ZoomTransform)
   // ── Select overlay fields ──
   options?: string[]; // dropdown option labels (for DropdownOverlay)
   selectedValue?: string; // which option was selected
   selectDuration?: number; // ms the dropdown animation takes
   // ── Bounding box for zoom panning ──
   boundingBox?: { x: number; y: number; width: number; height: number }; // element bbox in recording coords
+  // ── V2 Semantic Metadata ──
+  semanticTargetInfo?: {
+    role?: string;
+    text?: string;
+    id?: string;
+  };
+  confidence?: number;
+  demoStepId?: string;
+  visualIntent?: string;
+  dwellReason?: string;
+  zoomHint?: "in" | "out" | "macro" | "none";
+  scrollMetadata?: {
+    isDeadEnd: boolean;
+    scrolled: boolean;
+  };
 }
-
 /**
  * Represents a visible activity window during recording.
  * The trimmer will keep these segments and only cut the dead gaps between them.

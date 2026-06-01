@@ -361,6 +361,7 @@ interface CursorWaypoint {
   type?: "click" | "type" | "navigate" | "scroll" | "screenshot" | "highlight" | "follow" | "hover" | "select";
   typingDuration?: number;
   duration?: number;
+  value?: string;
   // ── Select overlay fields ──
   options?: string[];
   selectedValue?: string;
@@ -569,6 +570,7 @@ async function scoutPass(
               type: "type",
               typingDuration,
               boundingBox: coord.boundingBox,
+              value: step.value,
             });
             currentX = coord.x;
             currentY = coord.y;
@@ -785,6 +787,7 @@ async function scoutPass(
             console.warn(`[Scout] Could not locate dropdown trigger: ${target}`);
             skippedSteps.push({ index: i, reason: `Could not locate dropdown trigger: ${target}` });
           }
+
           await page.waitForTimeout(300);
           break;
         }
@@ -1482,6 +1485,7 @@ export async function executeFlow(
     typingDuration: wp.typingDuration,
     causedNavigation: (wp as any).causedNavigation || undefined,
     duration: wp.duration,
+    value: wp.value,
     options: wp.options,
     selectedValue: wp.selectedValue,
     selectDuration: wp.selectDuration,
