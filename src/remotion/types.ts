@@ -3,9 +3,10 @@ export interface ClickEvent {
   y: number;
   timestamp: number;
   label?: string;
-  type?: "click" | "type" | "navigate" | "scroll" | "screenshot";
+  type?: "click" | "type" | "navigate" | "scroll" | "screenshot" | "highlight" | "follow" | "hover";
   typingDuration?: number; // ms the typing takes (for zoom to stay during typing)
   causedNavigation?: boolean; // true if this click triggered a page redirect
+  duration?: number; // ms to dwell/zoom for highlight events
 }
 
 /**
@@ -37,7 +38,9 @@ export interface ZoomKeyframe {
   easing: "in" | "out" | "in-out";
 }
 
-export type StepAction = "navigate" | "click" | "scroll" | "scrollTo" | "type" | "wait" | "screenshot";
+export type StepAction =
+  | "navigate" | "click" | "scroll" | "scrollTo" | "type" | "wait" | "screenshot"
+  | "hover" | "select" | "keyCombo" | "submit" | "waitFor" | "highlight";
 
 export interface StepInstruction {
   action: StepAction;
@@ -48,9 +51,13 @@ export interface StepInstruction {
   pixels?: number;
   duration?: number;
   label?: string;
+  waitForType?: "text" | "element" | "elementGone";
+  waitForValue?: string;
+  maxWaitMs?: number;
 }
 
 export type JobStatus =
+  | "pending"
   | "generating_script"
   | "executing_flow"
   | "rendering_video"
@@ -66,5 +73,7 @@ export interface Job {
   description: string;
   videoUrl?: string;
   error?: string;
+  errorCode?: string;
   createdAt: number;
+  userId?: string;
 }

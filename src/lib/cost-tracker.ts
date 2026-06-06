@@ -1,5 +1,6 @@
 import fs from "fs";
 import path from "path";
+import { getCurrentJobId } from "@/lib/job-context";
 
 const VIDEOS_DIR = path.join(process.cwd(), "videos");
 
@@ -34,21 +35,20 @@ function getModelPricing(model: string): { input: number; output: number } {
 /**
  * Track an OpenAI API call's usage for cost telemetry.
  * Persists to videos/<jobId>/cost.json.
- * The jobId "current" is a placeholder — the executor should call
- * setJobIdForCostTracking() before starting the pipeline.
+ *
+ * Reads the jobId from AsyncLocalStorage (set by runWithJobContext at the
+ * pipeline entry point). Concurrent jobs cannot interfere with each other.
+ *
+ * The legacy first-arg `jobId` is still accepted for backward compatibility
+ * but ignored unless ALS has no value AND the caller supplied a real id
+ * (i.e. not the old "current" placeholder).
  */
-let activeJobId: string | null = null;
-
-export function setJobIdForCostTracking(jobId: string): void {
-  activeJobId = jobId;
-}
-
 export function trackOpenAICall(
-  jobIdOrPlaceholder: string,
   model: string,
-  usage: { prompt_tokens: number; completion_tokens: number; total_tokens: number }
+  usage: { prompt_tokens: number; completion_tokens: number; total_tokens: number },
+  explicitJobId?: string
 ): void {
-  const jobId = jobIdOrPlaceholder === "current" ? activeJobId : jobIdOrPlaceholder;
+  const jobId = getCurrentJobId() ?? (explicitJobId && explicitJobId !== "current" ? explicitJobId : null);
   if (!jobId) return;
 
   const pricing = getModelPricing(model);

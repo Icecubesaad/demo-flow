@@ -12,7 +12,7 @@ interface CursorOverlayProps {
   recordingHeight: number;
 }
 
-const CLICK_BOUNCE_DURATION_MS = 150;
+const CLICK_BOUNCE_DURATION_MS = 200;
 
 // macOS arrow cursor SVG path
 const CURSOR_SVG = `data:image/svg+xml,${encodeURIComponent(`
@@ -46,26 +46,18 @@ export function computeCursorRender(
     return { x: 0, y: 0, visible: false, clickScale: 1 };
   }
 
-  // Click bounce effect
+  // Click pulse effect — brief shrink-and-back on click
   const clickEvents = events.filter(e => e.type === "click" || e.type === "type");
   let clickScale = 1.0;
   for (let i = clickEvents.length - 1; i >= 0; i--) {
     const clickTime = clickEvents[i].timestamp;
     const timeSinceClick = currentMs - clickTime;
     if (timeSinceClick >= 0 && timeSinceClick < CLICK_BOUNCE_DURATION_MS) {
-      const bounceProgress = timeSinceClick / CLICK_BOUNCE_DURATION_MS;
-      if (bounceProgress < 0.4) {
-        clickScale = interpolate(bounceProgress, [0, 0.4], [1.0, 0.82], {
-          extrapolateLeft: "clamp",
-          extrapolateRight: "clamp",
-        });
-      } else {
-        clickScale = interpolate(bounceProgress, [0.4, 1.0], [0.82, 1.0], {
-          extrapolateLeft: "clamp",
-          extrapolateRight: "clamp",
-          easing: Easing.bezier(0.34, 1.56, 0.64, 1),
-        });
-      }
+      clickScale = interpolate(timeSinceClick, [0, 100, 200], [1, 0.7, 1], {
+        easing: Easing.inOut(Easing.cubic),
+        extrapolateLeft: "clamp",
+        extrapolateRight: "clamp",
+      });
       break;
     }
     if (clickTime <= currentMs) break;

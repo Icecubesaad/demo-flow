@@ -1,20 +1,12 @@
 "use client";
 
-import { useState, useEffect, useCallback, useRef } from "react";
-import Link from "next/link";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
+import { useState, useEffect } from "react";
+import { useRouter } from "next/navigation";
+import DashboardNavbar from "@/components/dashboard-navbar";
 import { Badge } from "@/components/ui/badge";
-import { Progress } from "@/components/ui/progress";
+import { Play, Trash2, Copy, Download, Film, Plus, Search, Sparkles } from "lucide-react";
 
-type JobStatus =
-  | "generating_script"
-  | "executing_flow"
-  | "rendering_video"
-  | "applying_motion_blur"
-  | "complete"
-  | "error";
+type JobStatus = "generating_script" | "executing_flow" | "rendering_video" | "applying_motion_blur" | "complete" | "error";
 
 interface Job {
   id: string;
@@ -27,372 +19,263 @@ interface Job {
   createdAt: number;
 }
 
-const STATUS_LABELS: Record<JobStatus, string> = {
-  generating_script: "Generating automation script...",
-  executing_flow: "Executing browser flow...",
-  rendering_video: "Rendering cinematic video...",
-  applying_motion_blur: "Applying motion blur...",
-  complete: "Complete!",
-  error: "Error",
-};
-
-const STATUS_STEPS: JobStatus[] = [
-  "generating_script",
-  "executing_flow",
-  "rendering_video",
-  "applying_motion_blur",
-  "complete",
-];
-
-function getStepIndex(status: JobStatus): number {
-  const idx = STATUS_STEPS.indexOf(status);
-  return idx === -1 ? 0 : idx;
+interface Usage {
+  tier: string;
+  quota: number;
+  used: number;
+  remaining: number;
 }
 
+const STATUS_LABEL: Record<JobStatus, string> = {
+  pending: "Queued",
+  generating_script: "Scripting",
+  executing_flow: "Capturing",
+  rendering_video: "Rendering",
+  applying_motion_blur: "Polishing",
+  complete: "Ready",
+  error: "Failed",
+};
+
+function statusVariant(s: JobStatus) {
+  if (s === "complete") return "emerald" as const;
+  if (s === "error") return "error" as const;
+  return "info" as const;
+}
+
+const SWATCHES = [
+  "linear-gradient(135deg,#635bff,#0a2540)",
+  "linear-gradient(135deg,#ea2804,#ec4899)",
+  "linear-gradient(135deg,#7c3aed,#06b6d4)",
+  "linear-gradient(135deg,#f59e0b,#ec4899)",
+  "linear-gradient(135deg,#059669,#06b6d4)",
+  "linear-gradient(135deg,#000,#7c3aed)",
+];
+
 export default function Dashboard() {
-  const [url, setUrl] = useState("");
-  const [description, setDescription] = useState("");
-  const [jobId, setJobId] = useState<string | null>(null);
-  const [job, setJob] = useState<Job | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [showAuth, setShowAuth] = useState(false);
-  const [authMode, setAuthMode] = useState<"none" | "cookies" | "storageState">("none");
-  const [cookiesJson, setCookiesJson] = useState("");
-  const [storageStateJson, setStorageStateJson] = useState("");
-  const [captureTier, setCaptureTier] = useState<"laptop" | "hd" | "qhd" | "uhd">("laptop");
-  const pollErrorCount = useRef(0);
-
-  const pollStatus = useCallback(async () => {
-    if (!jobId) return;
-    try {
-      const res = await fetch(`/api/status?jobId=${jobId}`);
-      if (!res.ok) throw new Error("Failed to fetch status");
-      const data = await res.json();
-      setJob(data);
-      pollErrorCount.current = 0; // reset on success
-
-      if (data.status === "complete" || data.status === "error") {
-        setLoading(false);
-      }
-    } catch {
-      pollErrorCount.current += 1;
-      if (pollErrorCount.current > 5) {
-        setJob((prev) => prev ? { ...prev, status: "error", error: "Lost connection to server while polling status." } : null);
-        setLoading(false);
-      }
-    }
-  }, [jobId]);
+  const router = useRouter();
+  const [jobs, setJobs] = useState<Job[]>([]);
+  const [usage, setUsage] = useState<Usage | null>(null);
+  const [filter, setFilter] = useState<"all" | "complete" | "failed" | "in_progress">("all");
+  const [query, setQuery] = useState("");
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    if (!jobId || !loading) return;
-    const interval = setInterval(pollStatus, 2000);
-    return () => clearInterval(interval);
-  }, [jobId, loading, pollStatus]);
-
-  async function handleGenerate() {
-    if (!url || !description) return;
-    setLoading(true);
-    setJob(null);
-    pollErrorCount.current = 0;
-    try {
-      const res = await fetch("/api/generate", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          url,
-          description,
-          auth: authMode !== "none"
-            ? {
-                mode: authMode,
-                cookies: authMode === "cookies" ? JSON.parse(cookiesJson || "[]") : undefined,
-                storageState: authMode === "storageState" ? JSON.parse(storageStateJson || "{}") : undefined,
-              }
-            : undefined,
-          captureTier,
-        }),
-      });
-      const data = await res.json();
-      if (data.jobId) {
-        setJobId(data.jobId);
-        setTimeout(pollStatus, 500);
-      } else {
+    Promise.all([
+      fetch("/api/status").then((r) => (r.ok ? r.json() : [])),
+      fetch("/api/user/profile").then((r) => (r.ok ? r.json() : null)),
+    ])
+      .then(([jobData, profileData]) => {
+        if (Array.isArray(jobData)) setJobs(jobData);
+        if (profileData) setUsage(profileData);
         setLoading(false);
-      }
-    } catch (err) {
-      setLoading(false);
-      alert("Failed to start generation. Make sure the server is running.");
-    }
+      })
+      .catch(() => setLoading(false));
+  }, []);
+
+  const filteredJobs = jobs
+    .filter((j) => {
+      if (filter === "complete") return j.status === "complete";
+      if (filter === "failed") return j.status === "error";
+      if (filter === "in_progress") return !["complete", "error"].includes(j.status);
+      return true;
+    })
+    .filter((j) => {
+      if (!query) return true;
+      const q = query.toLowerCase();
+      return j.url.toLowerCase().includes(q) || j.description.toLowerCase().includes(q);
+    });
+
+  async function handleDelete(jobId: string, e: React.MouseEvent) {
+    e.stopPropagation();
+    if (!confirm("Delete this job?")) return;
+    setJobs((prev) => prev.filter((j) => j.id !== jobId));
   }
 
-  const currentStep = job ? getStepIndex(job.status) : -1;
+  function handleCopyLink(url: string, e: React.MouseEvent) {
+    e.stopPropagation();
+    navigator.clipboard.writeText(url);
+  }
+
+  const showTrialBanner = usage && usage.tier === "free" && usage.remaining > 0;
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#05050A] text-white relative overflow-hidden">
-      {/* Dynamic Background Glows */}
-      <div className="absolute top-[-20%] left-[-10%] w-[50%] h-[50%] bg-purple-600/20 blur-[120px] rounded-full pointer-events-none" />
-      <div className="absolute bottom-[-20%] right-[-10%] w-[50%] h-[50%] bg-blue-600/20 blur-[120px] rounded-full pointer-events-none" />
+    <div className="min-h-screen flex flex-col bg-[var(--canvas)] text-[var(--ink)]">
+      <DashboardNavbar usage={usage} />
 
-      {/* Navbar */}
-      <nav className="flex items-center justify-between px-8 py-5 border-b border-white/5 backdrop-blur-md relative z-10">
-        <Link href="/" className="flex items-center gap-3 group">
-          <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-purple-500 via-indigo-500 to-blue-500 flex items-center justify-center font-heading font-bold text-lg shadow-[0_0_20px_rgba(99,102,241,0.4)] group-hover:shadow-[0_0_30px_rgba(99,102,241,0.6)] transition-all">
-            DF
-          </div>
-          <span className="font-heading font-bold text-xl tracking-tight bg-clip-text text-transparent bg-gradient-to-r from-white to-white/70">
-            DemoFlow AI
-          </span>
-        </Link>
-        <Badge variant="outline" className="text-zinc-400 border-zinc-700 bg-white/5 backdrop-blur-md px-3 py-1">
-          Early Access
-        </Badge>
-      </nav>
-
-      <main className="flex-1 max-w-3xl mx-auto w-full px-6 flex flex-col justify-center relative z-10 min-h-[calc(100vh-100px)] py-8">
-        <div className="text-center mb-10">
-          <h1 className="font-heading text-4xl md:text-5xl font-extrabold mb-4 tracking-tight">
-            Generate a <span className="bg-clip-text text-transparent bg-gradient-to-r from-purple-400 via-indigo-400 to-blue-400">Cinematic Demo</span>
-          </h1>
-          <p className="font-sans text-base md:text-lg text-zinc-400 max-w-xl mx-auto leading-relaxed">
-            Enter a URL and describe the flow. We handle the automation, recording, and rendering.
-          </p>
-        </div>
-
-        {/* Input Form Card */}
-        <div className="bg-white/[0.03] backdrop-blur-2xl border border-white/10 rounded-3xl p-8 shadow-2xl mb-8 transition-all hover:bg-white/[0.04]">
-          <div className="space-y-6">
-            <div>
-              <label className="block text-sm font-semibold text-zinc-300 mb-2">
-                Website URL
-              </label>
-              <Input
-                placeholder="https://demo.vercel.store"
-                value={url}
-                onChange={(e) => setUrl(e.target.value)}
-                disabled={loading}
-                className="h-12 bg-black/40 border-white/10 text-white placeholder:text-zinc-600 rounded-xl focus-visible:ring-purple-500/50"
-              />
-            </div>
-            <div>
-              <label className="block text-sm font-semibold text-zinc-300 mb-2">
-                Workflow Prompt
-              </label>
-              <Textarea
-                placeholder='E.g., "Search for a shirt, click the first result, and add it to the cart."'
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                disabled={loading}
-                rows={4}
-                className="bg-black/40 border-white/10 text-white placeholder:text-zinc-600 resize-none rounded-xl focus-visible:ring-purple-500/50"
-              />
-            </div>
-            
-            {/* Advanced Settings Toggle */}
-            <div className="pt-2">
+      <main className="flex-1 max-w-[1280px] mx-auto w-full px-6 py-10">
+        {showTrialBanner && (
+          <div className="mb-8 relative overflow-hidden rounded-2xl p-6 bg-[var(--surface-dark)] text-white">
+            <div className="absolute inset-0 colorful-mesh opacity-40" aria-hidden />
+            <div className="relative flex flex-wrap items-center justify-between gap-4">
+              <div className="flex items-center gap-4">
+                <div className="w-11 h-11 rounded-xl flex items-center justify-center bg-white/15 backdrop-blur-md">
+                  <Sparkles className="w-5 h-5" />
+                </div>
+                <div>
+                  <p className="text-body-sm-strong text-white">
+                    {usage!.remaining} free video{usage!.remaining === 1 ? "" : "s"} left on the Hobby plan.
+                  </p>
+                  <p className="text-body-sm text-white/75">Upgrade to Pro for 4K, no watermarks, and a priority lane.</p>
+                </div>
+              </div>
               <button
-                type="button"
-                onClick={() => setShowAuth(!showAuth)}
-                className="flex items-center gap-2 text-sm font-medium text-purple-400 hover:text-purple-300 transition-colors"
+                onClick={() => router.push("/pricing")}
+                className="h-10 px-5 rounded-full bg-white text-[var(--ink)] text-button-sm font-semibold hover:bg-white/90 transition-colors"
               >
-                <span className={`transition-transform duration-300 ${showAuth ? "rotate-90" : ""}`}>▸</span>
-                Advanced Settings
+                Upgrade to Pro →
               </button>
-              
-              <div className={`grid transition-all duration-300 ease-in-out ${showAuth ? "grid-rows-[1fr] opacity-100 mt-4" : "grid-rows-[0fr] opacity-0"}`}>
-                <div className="overflow-hidden">
-                  <div className="space-y-4 rounded-2xl bg-black/30 border border-white/5 p-6">
-                    {/* Capture Tier */}
-                    <div>
-                      <label className="block text-xs font-semibold text-zinc-400 uppercase tracking-wider mb-2">
-                        Resolution Tier
-                      </label>
-                      <select
-                        value={captureTier}
-                        onChange={(e) => setCaptureTier(e.target.value as any)}
-                        className="w-full rounded-xl bg-white/5 border border-white/10 text-white px-4 py-2.5 text-sm outline-none focus:border-purple-500/50 transition-colors"
-                      >
-                        <option value="laptop" className="bg-zinc-900">Laptop (1440×900) — Best for UI</option>
-                        <option value="hd" className="bg-zinc-900">Full HD (1920×1080)</option>
-                        <option value="qhd" className="bg-zinc-900">QHD (2560×1440)</option>
-                        <option value="uhd" className="bg-zinc-900">UHD (3840×2160)</option>
-                      </select>
-                    </div>
-
-                    {/* Auth Mode */}
-                    <div>
-                      <label className="block text-xs font-semibold text-zinc-400 uppercase tracking-wider mb-2">
-                        Authentication
-                      </label>
-                      <select
-                        value={authMode}
-                        onChange={(e) => setAuthMode(e.target.value as any)}
-                        className="w-full rounded-xl bg-white/5 border border-white/10 text-white px-4 py-2.5 text-sm outline-none focus:border-purple-500/50 transition-colors"
-                      >
-                        <option value="none" className="bg-zinc-900">Public Pages Only (No Auth)</option>
-                        <option value="cookies" className="bg-zinc-900">Inject Cookies Array</option>
-                        <option value="storageState" className="bg-zinc-900">Inject Playwright StorageState</option>
-                      </select>
-                    </div>
-
-                    {authMode === "cookies" && (
-                      <Textarea
-                        placeholder='[{"name":"session","value":"abc123","domain":".example.com"}]'
-                        value={cookiesJson}
-                        onChange={(e) => setCookiesJson(e.target.value)}
-                        disabled={loading}
-                        rows={4}
-                        className="bg-black/50 border-white/10 text-white placeholder:text-zinc-600 resize-none font-mono text-xs rounded-xl"
-                      />
-                    )}
-
-                    {authMode === "storageState" && (
-                      <Textarea
-                        placeholder='{"cookies":[...],"origins":[...]}'
-                        value={storageStateJson}
-                        onChange={(e) => setStorageStateJson(e.target.value)}
-                        disabled={loading}
-                        rows={6}
-                        className="bg-black/50 border-white/10 text-white placeholder:text-zinc-600 resize-none font-mono text-xs rounded-xl"
-                      />
-                    )}
-                  </div>
-                </div>
-              </div>
             </div>
+          </div>
+        )}
 
-            <Button
-              onClick={handleGenerate}
-              disabled={loading || !url || !description}
-              className="w-full h-14 font-heading text-lg font-bold rounded-xl bg-gradient-to-r from-purple-600 via-indigo-600 to-blue-600 hover:from-purple-500 hover:via-indigo-500 hover:to-blue-500 disabled:opacity-50 transition-all shadow-[0_0_30px_rgba(99,102,241,0.3)] hover:shadow-[0_0_40px_rgba(99,102,241,0.5)] border-0"
-            >
-              {loading ? (
-                <div className="flex items-center gap-3">
-                  <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                  Generating Cinematic Demo...
-                </div>
-              ) : (
-                "Generate Magic"
-              )}
-            </Button>
+        <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-4 mb-8">
+          <div>
+            <h1 className="text-display-md">Your library</h1>
+            <p className="mt-1 text-body-md text-[var(--charcoal)]">
+              {jobs.length === 0 ? "No videos yet — generate your first one." : `${jobs.length} video${jobs.length === 1 ? "" : "s"} so far`}
+            </p>
+          </div>
+          <button
+            onClick={() => router.push("/dashboard/new")}
+            className="inline-flex items-center justify-center gap-2 h-11 px-6 rounded-full bg-[var(--primary)] text-white text-button-md font-semibold hover:bg-[var(--primary-deep)] transition-colors shadow-[0_4px_14px_rgb(234_40_4_/0.25)]"
+          >
+            <Plus className="w-4 h-4" /> New video
+          </button>
+        </div>
+
+        {/* Filter rail */}
+        <div className="flex flex-wrap items-center gap-3 mb-6">
+          <div className="flex items-center gap-1 p-1 rounded-full bg-[var(--surface-bone)]">
+            {([
+              { key: "all", label: "All" },
+              { key: "in_progress", label: "In progress" },
+              { key: "complete", label: "Ready" },
+              { key: "failed", label: "Failed" },
+            ] as const).map((f) => (
+              <button
+                key={f.key}
+                onClick={() => setFilter(f.key)}
+                className={`h-8 px-4 rounded-full text-button-sm transition-colors ${
+                  filter === f.key
+                    ? "bg-[var(--surface-card)] text-[var(--ink)] shadow-sm"
+                    : "text-[var(--charcoal)] hover:text-[var(--ink)]"
+                }`}
+              >
+                {f.label}
+              </button>
+            ))}
+          </div>
+          <div className="relative flex-1 min-w-[220px] max-w-md">
+            <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-[var(--ash)]" />
+            <input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search by URL or description"
+              className="w-full h-10 pl-11 pr-4 rounded-full bg-[var(--surface-card)] border border-[var(--hairline)] text-body-sm placeholder:text-[var(--ash)] focus:outline-none focus:border-[var(--hairline-strong)]"
+            />
           </div>
         </div>
 
-        {/* Progress & Results */}
-        {job && (
-          <div className="bg-white/[0.03] backdrop-blur-2xl border border-white/10 rounded-3xl p-8 shadow-2xl animate-in slide-in-from-bottom-4 fade-in duration-500">
-            {/* Pipeline Status */}
-            {job.status !== "complete" && job.status !== "error" && (
-              <div className="space-y-8">
-                <div className="flex items-center justify-between relative px-2">
-                  <div className="absolute left-6 right-6 top-5 h-0.5 bg-white/10 -z-10" />
-                  <div 
-                    className="absolute left-6 top-5 h-0.5 bg-gradient-to-r from-purple-500 to-blue-500 -z-10 transition-all duration-1000 ease-out" 
-                    style={{ width: `calc(${Math.max(0, currentStep / (STATUS_STEPS.length - 1)) * 100}% - 48px)` }} 
-                  />
-                  
-                  {STATUS_STEPS.map((step, i) => (
-                    <div key={step} className="flex flex-col items-center gap-3">
-                      <div
-                        className={`w-10 h-10 rounded-full flex items-center justify-center text-sm font-bold transition-all duration-500 shadow-xl ${
-                          i < currentStep
-                            ? "bg-gradient-to-r from-purple-500 to-blue-500 text-white scale-100"
-                            : i === currentStep
-                            ? "bg-white text-purple-600 scale-110 shadow-[0_0_20px_rgba(255,255,255,0.3)]"
-                            : "bg-black border border-white/20 text-zinc-500 scale-90"
-                        }`}
-                      >
-                        {i < currentStep ? "✓" : i + 1}
+        {loading ? (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+            {[0, 1, 2, 3, 4, 5].map((i) => (
+              <div key={i} className="rounded-2xl bg-[var(--surface-card)] border border-[var(--hairline)] overflow-hidden">
+                <div className="aspect-[4/3] bg-[var(--surface-bone)] animate-pulse" />
+                <div className="p-5 space-y-2">
+                  <div className="h-4 w-2/3 rounded-full bg-[var(--surface-bone)] animate-pulse" />
+                  <div className="h-3 w-1/2 rounded-full bg-[var(--surface-bone)] animate-pulse" />
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : filteredJobs.length === 0 ? (
+          <div className="rounded-3xl bg-[var(--surface-card)] border border-[var(--hairline)] p-12 lg:p-20 text-center">
+            <div className="mx-auto w-16 h-16 rounded-2xl bg-[var(--surface-bone)] flex items-center justify-center mb-5">
+              <Film className="w-7 h-7 text-[var(--charcoal)]" />
+            </div>
+            <h2 className="font-display text-[32px] leading-[1.05] font-bold tracking-tight mb-3">
+              {query || filter !== "all" ? "No videos match." : "Make something cinematic."}
+            </h2>
+            <p className="text-body-md text-[var(--charcoal)] max-w-md mx-auto mb-7">
+              {query || filter !== "all"
+                ? "Try clearing the search or switching filters."
+                : "Paste a URL, describe the flow, and we'll have your first cinematic demo ready in 2–5 minutes."}
+            </p>
+            <button
+              onClick={() => router.push("/dashboard/new")}
+              className="inline-flex items-center gap-2 h-12 px-6 rounded-full bg-[var(--primary)] text-white text-button-md font-semibold hover:bg-[var(--primary-deep)] transition-colors"
+            >
+              <Plus className="w-4 h-4" /> Generate your first video
+            </button>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+            {filteredJobs.map((job, i) => (
+              <div
+                key={job.id}
+                onClick={() => router.push(`/dashboard/jobs/${job.id}`)}
+                className="group rounded-2xl bg-[var(--surface-card)] border border-[var(--hairline)] overflow-hidden cursor-pointer hover:shadow-[0_20px_40px_rgb(0_0_0/0.06)] transition-all"
+              >
+                <div
+                  className="relative aspect-[4/3] overflow-hidden"
+                  style={{ background: SWATCHES[i % SWATCHES.length] }}
+                >
+                  <div className="absolute inset-0 grain opacity-25 mix-blend-overlay" />
+                  {job.status === "complete" && job.videoUrl ? (
+                    <div className="absolute inset-0 flex items-center justify-center">
+                      <div className="w-14 h-14 rounded-full bg-white/95 text-[var(--ink)] flex items-center justify-center shadow-[0_10px_30px_rgb(0_0_0/0.3)] group-hover:scale-110 transition-transform">
+                        <Play className="w-5 h-5 ml-0.5" fill="currentColor" />
                       </div>
-                      <span className={`text-xs font-medium max-w-[90px] text-center leading-tight transition-colors duration-500 ${i <= currentStep ? "text-white" : "text-zinc-600"}`}>
-                        {step === "generating_script" ? "AI Scripting"
-                          : step === "executing_flow" ? "Browser Automation"
-                          : step === "rendering_video" ? "Remotion Render"
-                          : step === "applying_motion_blur" ? "Cinematic Polish"
-                          : "Delivery"}
-                      </span>
                     </div>
-                  ))}
-                </div>
-
-                <div className="bg-black/40 rounded-xl p-5 border border-white/5">
-                  <div className="flex justify-between text-sm font-medium mb-3">
-                    <span className="text-purple-400 animate-pulse">
-                      {STATUS_LABELS[job.status]}
-                    </span>
-                    <span className="text-zinc-400 font-mono">{job.progress}%</span>
-                  </div>
-                  <Progress value={job.progress} className="h-2.5 bg-white/5" />
-                </div>
-              </div>
-            )}
-
-            {/* Error */}
-            {job.status === "error" && (
-              <div className="p-6 rounded-2xl bg-red-500/10 border border-red-500/20 text-center space-y-3">
-                <div className="text-3xl">⚠️</div>
-                <h3 className="text-red-400 font-bold text-lg">Pipeline Failed</h3>
-                <p className="text-red-400/80 text-sm">
-                  {job.error || "An unexpected error occurred during the generation process."}
-                </p>
-              </div>
-            )}
-
-            {/* Success Preview */}
-            {job.status === "complete" && job.videoUrl && (
-              <div className="space-y-8 animate-in zoom-in-95 duration-700">
-                <div className="text-center space-y-3">
-                  <div className="inline-flex items-center justify-center w-16 h-16 rounded-full bg-gradient-to-br from-green-400/20 to-emerald-600/20 text-emerald-400 shadow-[0_0_30px_rgba(52,211,153,0.2)] mb-2">
-                    <svg className="w-8 h-8" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" />
-                    </svg>
-                  </div>
-                  <h3 className="font-heading text-3xl font-extrabold text-white tracking-tight">Your Demo is Ready</h3>
-                  <p className="font-sans text-zinc-400 text-base max-w-md mx-auto">Cinematic effects, smooth zooms, and motion blur applied automatically.</p>
-                </div>
-                
-                {/* Modern Video Player Wrapper */}
-                <div className="relative rounded-2xl overflow-hidden shadow-[0_30px_80px_rgba(0,0,0,0.6),0_0_40px_rgba(99,102,241,0.2)] border border-white/10 bg-[#0f0f13] group transition-all duration-500 hover:shadow-[0_30px_90px_rgba(0,0,0,0.7),0_0_60px_rgba(99,102,241,0.3)]">
-                  {/* macOS style Title Bar */}
-                  <div className="h-10 bg-white/[0.03] border-b border-white/5 flex items-center px-4 backdrop-blur-xl relative z-20">
-                    <div className="flex gap-2">
-                      <div className="w-3 h-3 rounded-full bg-[#FF5F57] shadow-sm shadow-[#FF5F57]/50" />
-                      <div className="w-3 h-3 rounded-full bg-[#FEBC2E] shadow-sm shadow-[#FEBC2E]/50" />
-                      <div className="w-3 h-3 rounded-full bg-[#28C840] shadow-sm shadow-[#28C840]/50" />
+                  ) : job.status === "error" ? (
+                    <div className="absolute inset-0 bg-black/40 flex items-center justify-center">
+                      <span className="text-white/80 font-display text-[20px]">render failed</span>
                     </div>
-                    <span className="absolute left-1/2 -translate-x-1/2 text-xs font-mono text-zinc-500">
-                      demo_flow_final.mp4
-                    </span>
+                  ) : (
+                    <div className="absolute inset-0 flex items-center justify-center">
+                      <div className="px-3 py-1.5 rounded-full bg-white/95 text-[var(--ink)] text-caption-md font-mono inline-flex items-center gap-2">
+                        <span className="w-1.5 h-1.5 rounded-full bg-[var(--primary)] animate-pulse" />
+                        {STATUS_LABEL[job.status]}…
+                      </div>
+                    </div>
+                  )}
+                  <div className="absolute top-3 left-3">
+                    <Badge variant={statusVariant(job.status)}>{STATUS_LABEL[job.status]}</Badge>
                   </div>
-                  {/* Video Content */}
-                  <div className="aspect-video relative bg-black">
-                    <video 
-                      src={`${job.videoUrl}#t=10`} 
-                      controls 
-                      autoPlay 
-                      loop 
-                      muted 
-                      className="w-full h-full object-contain"
-                    />
-                    <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-500 pointer-events-none" />
+                  <div className="absolute top-3 right-3 flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                    {job.videoUrl && (
+                      <>
+                        <IconBtn onClick={(e) => handleCopyLink(job.videoUrl!, e)} title="Copy link"><Copy className="w-3.5 h-3.5" /></IconBtn>
+                        <a href={job.videoUrl} download onClick={(e) => e.stopPropagation()} className="w-8 h-8 inline-flex items-center justify-center rounded-full bg-white/95 text-[var(--ink)] hover:bg-white"><Download className="w-3.5 h-3.5" /></a>
+                      </>
+                    )}
+                    <IconBtn onClick={(e) => handleDelete(job.id, e)} title="Delete"><Trash2 className="w-3.5 h-3.5" /></IconBtn>
                   </div>
                 </div>
-
-                <div className="flex justify-center pt-4">
-                  <a
-                    href={job.videoUrl}
-                    download
-                    className="inline-flex items-center gap-3 px-8 py-4 rounded-xl bg-gradient-to-r from-white to-zinc-200 text-black hover:scale-105 active:scale-95 transition-all font-heading font-bold text-lg shadow-[0_0_30px_rgba(255,255,255,0.3)] hover:shadow-[0_0_40px_rgba(255,255,255,0.5)]"
-                  >
-                    <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
-                    </svg>
-                    Download MP4
-                  </a>
+                <div className="p-5">
+                  <p className="text-body-sm-strong text-[var(--ink)] line-clamp-1 mb-1">{job.description}</p>
+                  <p className="text-caption-md text-[var(--charcoal)] font-mono truncate">{job.url}</p>
+                  <p className="mt-2 text-caption-sm text-[var(--ash)]">
+                    {new Date(job.createdAt).toLocaleDateString("en", { month: "short", day: "numeric", year: "numeric" })}
+                  </p>
                 </div>
               </div>
-            )}
+            ))}
           </div>
         )}
       </main>
     </div>
+  );
+}
+
+function IconBtn({ children, onClick, title }: { children: React.ReactNode; onClick: (e: React.MouseEvent) => void; title: string }) {
+  return (
+    <button
+      onClick={onClick}
+      title={title}
+      className="w-8 h-8 inline-flex items-center justify-center rounded-full bg-white/95 text-[var(--ink)] hover:bg-white transition-colors"
+    >
+      {children}
+    </button>
   );
 }

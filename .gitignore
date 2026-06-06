@@ -5,3 +5,4 @@ dist/*
 playwright-report/*
 public/jobs/*
 .env
+.env.local

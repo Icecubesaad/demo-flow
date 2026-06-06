@@ -5,6 +5,8 @@ import path from "path";
 import fs from "fs";
 import { EventLog } from "@/remotion/types";
 import { trimDeadTime } from "@/lib/trim";
+import { checkRecordingQuality } from "@/lib/quality-gate";
+import { uploadVideoToStorage } from "@/lib/storage";
 
 const VIDEOS_DIR = path.join(process.cwd(), "videos");
 
@@ -44,7 +46,7 @@ async function convertWebmToMp4(
 ): Promise<void> {
   return new Promise((resolve, reject) => {
     ffmpeg(inputPath)
-      .outputOptions(["-c:v", "libx264", "-preset", "slow", "-crf", "18", "-pix_fmt", "yuv420p", "-an"])
+      .outputOptions(["-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", "-an"])
       .output(outputPath)
       .on("end", () => resolve())
       .on("error", (err) => reject(new Error(`FFmpeg webm→mp4 error: ${err.message}`)))
@@ -80,7 +82,13 @@ export async function renderCinematicVideo(
   const publicDir = path.join(process.cwd(), "public", "jobs", jobId);
   fs.mkdirSync(publicDir, { recursive: true });
   const publicVideoPath = path.join(publicDir, "recording.mp4");
-  fs.copyFileSync(videoForRender, publicVideoPath);
+  try {
+    if (fs.existsSync(publicVideoPath)) fs.unlinkSync(publicVideoPath);
+    fs.symlinkSync(path.resolve(videoForRender), publicVideoPath);
+  } catch (e) {
+    console.warn("[Render] Symlink failed, fallback to copy:", e);
+    fs.copyFileSync(videoForRender, publicVideoPath);
+  }
 
   // Write trimmed event log to public dir for Remotion
   const publicEventsPath = path.join(publicDir, "events.json");
@@ -94,7 +102,7 @@ export async function renderCinematicVideo(
   const composition = await selectComposition({
     serveUrl: bundleLocation,
     id: "DemoVideo",
-    timeoutInMilliseconds: 120000,
+    timeoutInMilliseconds: 600000,
     inputProps: {
       eventLog: eventsForRender,
       videoSrc: `jobs/${jobId}/recording.mp4`,
@@ -109,6 +117,13 @@ export async function renderCinematicVideo(
   );
   composition.durationInFrames = Math.max(durationInFrames, 90); // At least 3 seconds
 
+  // Quality gate
+  console.log(`[Render] Checking recording quality...`);
+  const quality = await checkRecordingQuality(videoForRender);
+  if (!quality.pass) {
+    throw new Error(`[Render] Quality check failed: ${quality.reason}`);
+  }
+
   // Render
   console.log(`[Render] Rendering ${composition.durationInFrames} frames at ${fps}fps...`);
   let lastLoggedPercent = -1;
@@ -118,8 +133,9 @@ export async function renderCinematicVideo(
     codec: "h264",
     outputLocation: outputPath,
     crf: 18,
+    concurrency: parseInt(process.env.REMOTION_CONCURRENCY ?? "2", 10),
     muted: true, // No audio — skip audio preprocessing (fixes Windows temp dir crash)
-    timeoutInMilliseconds: 120000,
+    timeoutInMilliseconds: 600000,
     inputProps: {
       eventLog: eventsForRender,
       videoSrc: `jobs/${jobId}/recording.mp4`,
@@ -135,6 +151,16 @@ export async function renderCinematicVideo(
   });
 
   console.log(`[Render] Complete: ${outputPath}`);
-  return outputPath;
+
+  // Upload to R2 Storage
+  const storagePath = `videos/${jobId}/${Date.now()}.mp4`;
+  const publicUrl = await uploadVideoToStorage(outputPath, storagePath);
+  console.log(`[Render] Uploaded to R2: ${publicUrl}`);
+
+  // Delete local file after upload
+  try { fs.unlinkSync(outputPath); } catch { }
+
+  // Return the public URL or storage key
+  return publicUrl;
 }
 

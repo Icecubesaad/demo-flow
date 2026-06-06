@@ -1,7 +1,9 @@
 import { chromium, Browser, BrowserContext, Page, Locator } from "playwright";
 import { ActivitySegment, ClickEvent, EventLog, StepInstruction } from "@/remotion/types";
 import { resolveElementWithVision, verifyCoordinate, checkElementVisible } from "@/lib/vision-resolver";
-import { setJobIdForCostTracking } from "@/lib/cost-tracker";
+import { getAccessibilityTree, matchA11yNode } from "@/lib/a11y-tree";
+import { moderateScreenshot } from "@/lib/content-moderate";
+import { validateFlowOutcome } from "@/lib/quality-gate";
 import path from "path";
 import fs from "fs";
 
@@ -11,9 +13,31 @@ const CAPTURE_PRESETS = {
   qhd:    { width: 2560, height: 1440 }, // QHD — only for ultra-wide dashboards
   uhd:    { width: 3840, height: 2160 },
 } as const;
-const CAPTURE_TIER = (process.env.DEMOFLOW_CAPTURE_TIER ?? "laptop") as keyof typeof CAPTURE_PRESETS;
-const VIEWPORT = CAPTURE_PRESETS[CAPTURE_TIER];
+export type CaptureTier = keyof typeof CAPTURE_PRESETS;
+export type Viewport = { width: number; height: number };
+
+/**
+ * Resolve a capture viewport from an explicit tier (preferred), an env
+ * default, or the laptop fallback. Pure function — never reads/mutates
+ * process.env per request.
+ */
+export function resolveViewport(tier?: CaptureTier | string): Viewport {
+  const explicit = tier as CaptureTier | undefined;
+  if (explicit && explicit in CAPTURE_PRESETS) return CAPTURE_PRESETS[explicit];
+  const envTier = (process.env.DEMOFLOW_CAPTURE_TIER ?? "laptop") as CaptureTier;
+  return CAPTURE_PRESETS[envTier in CAPTURE_PRESETS ? envTier : "laptop"];
+}
 const VIDEOS_DIR = path.join(process.cwd(), "videos");
+const BROWSER_LAUNCH_TIMEOUT_MS = 20_000;
+
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  return Promise.race([
+    promise,
+    new Promise<never>((_, reject) =>
+      setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms)
+    ),
+  ]);
+}
 
 export interface ExecutionResult {
   videoPath: string;
@@ -39,12 +63,55 @@ export interface AuthOptions {
   browserbaseContextId?: string;
 }
 
+// ─── Cookie banner auto-dismiss ────────────────────────────────────
+// Best-effort: try a list of common selectors; click the first visible.
+// Silent on failure (banner may not exist).
+const COOKIE_BANNER_SELECTORS = [
+  'button:has-text("Accept all")',
+  'button:has-text("Accept All")',
+  'button:has-text("Accept")',
+  'button:has-text("Allow all")',
+  'button:has-text("Allow All")',
+  'button:has-text("I agree")',
+  'button:has-text("Got it")',
+  'button:has-text("OK")',
+  '[aria-label*="accept" i][role="button"]',
+  '[id*="accept" i][role="button"]',
+];
+
+async function dismissCookieBanner(page: Page): Promise<void> {
+  for (const sel of COOKIE_BANNER_SELECTORS) {
+    try {
+      const el = page.locator(sel).first();
+      if (await el.isVisible({ timeout: 500 })) {
+        await el.click({ timeout: 1000 });
+        await page.waitForTimeout(500);
+        console.log(`[CookieBanner] Dismissed via: ${sel}`);
+        return;
+      }
+    } catch {
+      // try next selector
+    }
+  }
+}
+
+// Smart navigation wait: prefer networkidle (signals SPA hydration done),
+// fall back to fixed timeout if networkidle takes too long.
+async function smartNavWait(page: Page): Promise<void> {
+  try {
+    await page.waitForLoadState("networkidle", { timeout: 5000 });
+  } catch {
+    await page.waitForTimeout(1500);
+  }
+}
+
 async function makeContext(
   browser: Browser,
+  viewport: Viewport,
   auth?: AuthOptions,
   recordVideo?: { dir: string; size: { width: number; height: number } }
 ): Promise<BrowserContext> {
-  const opts: Record<string, unknown> = { viewport: VIEWPORT };
+  const opts: Record<string, unknown> = { viewport };
   if (recordVideo) {
     opts.recordVideo = recordVideo;
   }
@@ -56,6 +123,48 @@ async function makeContext(
     await ctx.addCookies(auth.cookies);
   }
   return ctx;
+}
+
+/**
+ * Detect streaming content (e.g. AI response generation) by monitoring
+ * document.body.innerText length changes.
+ * Returns { streamStart, streamEnd } in absolute timestamps (Date.now()),
+ * or null if no streaming was detected.
+ */
+async function detectStreaming(page: Page, maxMs = 30000): Promise<{ streamStart: number; streamEnd: number } | null> {
+  const start = Date.now();
+  let lastSize = 0;
+  let streamStart = -1;
+  let streamEnd = -1;
+  while (Date.now() - start < maxMs) {
+    const size = await page.evaluate(() => document.body.innerText.length).catch(() => lastSize);
+    if (size > lastSize + 5) {
+      if (streamStart === -1) streamStart = Date.now();
+      streamEnd = Date.now();
+    } else if (streamStart !== -1 && Date.now() - streamEnd > 1500) {
+      return { streamStart, streamEnd };
+    }
+    lastSize = size;
+    await page.waitForTimeout(200);
+  }
+  return streamStart !== -1 ? { streamStart, streamEnd } : null;
+}
+
+/**
+ * Type text with natural human-like variable delays.
+ * Returns the total typing duration in ms.
+ */
+async function typeNaturally(page: Page, text: string): Promise<number> {
+  const start = Date.now();
+  for (const char of text) {
+    let delay: number;
+    if (char === " ") delay = 60 + Math.random() * 40;
+    else if (".,!?;:".includes(char)) delay = 100 + Math.random() * 80;
+    else delay = 30 + Math.random() * 50;
+    await page.keyboard.type(char, { delay: 0 });
+    await page.waitForTimeout(delay);
+  }
+  return Date.now() - start;
 }
 
 // getPageElements removed — superseded by vision-resolver's getPageElementHints
@@ -74,7 +183,8 @@ function stripElementDescription(desc: string): string {
  */
 async function resolveElement(
   page: Page,
-  description: string
+  description: string,
+  viewport: Viewport
 ): Promise<{ x: number; y: number } | null> {
   const strippedDesc = stripElementDescription(description);
 
@@ -86,9 +196,9 @@ async function resolveElement(
       const EDGE_MARGIN = 50;
       const isNearEdge =
         visionResult.x < EDGE_MARGIN ||
-        visionResult.x > VIEWPORT.width - EDGE_MARGIN ||
+        visionResult.x > viewport.width - EDGE_MARGIN ||
         visionResult.y < EDGE_MARGIN ||
-        visionResult.y > VIEWPORT.height - EDGE_MARGIN;
+        visionResult.y > viewport.height - EDGE_MARGIN;
 
       if (isNearEdge && visionResult.confidence < 0.7) {
         console.log(
@@ -231,8 +341,9 @@ interface CursorWaypoint {
   y: number;
   timestamp: number; // ms from start of recording
   label?: string;
-  type?: "click" | "type" | "navigate" | "scroll" | "screenshot";
+  type?: "click" | "type" | "navigate" | "scroll" | "screenshot" | "highlight" | "follow" | "hover";
   typingDuration?: number;
+  duration?: number;
 }
 
 // ─── Scout pass ──────────────────────────────────────────────────
@@ -240,17 +351,25 @@ interface CursorWaypoint {
 // their positions, and builds the full cursor waypoint timeline.
 async function scoutPass(
   steps: StepInstruction[],
+  viewport: Viewport,
   onProgress?: (step: number, total: number) => void,
-  auth?: AuthOptions
-): Promise<CursorWaypoint[]> {
-  const browser = await chromium.launch({ headless: true });
-  const context = await makeContext(browser, auth);
+  auth?: AuthOptions,
+  finalScreenshotPath?: string,
+): Promise<{ waypoints: CursorWaypoint[]; skippedSteps: Array<{ index: number; reason: string }> }> {
+  const browser = await withTimeout(
+    chromium.launch({ headless: true }),
+    BROWSER_LAUNCH_TIMEOUT_MS,
+    "Browser launch"
+  );
+  const context = await makeContext(browser, viewport, auth);
   const page = await context.newPage();
 
   const waypoints: CursorWaypoint[] = [];
+  const skippedSteps: Array<{ index: number; reason: string }> = [];
   const startTime = Date.now();
-  let currentX = VIEWPORT.width / 2;
-  let currentY = VIEWPORT.height / 2;
+  let currentX = viewport.width / 2;
+  let currentY = viewport.height / 2;
+  let firstNavigate = true;
 
   // Cache for resolved coordinates per page
   const coordCache = new Map<string, { x: number; y: number } | null>();
@@ -262,7 +381,7 @@ async function scoutPass(
     for (let j = fromIndex; j < steps.length; j++) {
       const s = steps[j];
       if (s.action === "scrollTo" || s.action === "navigate" || s.action === "scroll") break;
-      if (s.action === "click" || s.action === "type") {
+      if (s.action === "click" || s.action === "type" || s.action === "highlight" || s.action === "hover") {
         upcoming.push(s);
         if (upcoming.length >= 3) break;
       }
@@ -271,7 +390,7 @@ async function scoutPass(
       const target = step.description || step.selector;
       if (!target || coordCache.has(target)) continue;
       console.log(`[Scout] Pre-resolving: ${target}`);
-      const coord = await resolveElement(page, target);
+      const coord = await resolveElement(page, target, viewport);
       coordCache.set(target, coord);
     }
   }
@@ -291,9 +410,10 @@ async function scoutPass(
             console.log(`[Scout] Navigation timeout, retrying...`);
             await page.goto(step.url, { waitUntil: "domcontentloaded", timeout: 30000 });
           }
-          await page.waitForTimeout(1500);
-          currentX = VIEWPORT.width / 2;
-          currentY = VIEWPORT.height / 2;
+          await smartNavWait(page);
+          await dismissCookieBanner(page);
+          currentX = viewport.width / 2;
+          currentY = viewport.height / 2;
           waypoints.push({
             x: currentX, y: currentY,
             timestamp: Date.now() - startTime,
@@ -302,6 +422,18 @@ async function scoutPass(
           });
           coordCache.clear();
           await preResolve(i + 1);
+
+          if (firstNavigate) {
+            firstNavigate = false;
+            const tmpPath = path.join(VIDEOS_DIR, `_mod_${Date.now()}.jpg`);
+            await page.screenshot({ path: tmpPath, type: "jpeg" });
+            const moderation = await moderateScreenshot(tmpPath);
+            try { fs.unlinkSync(tmpPath); } catch { }
+            if (!moderation.safe) {
+              throw new Error(`Content policy: ${moderation.reason}`);
+            }
+          }
+
           break;
         }
 
@@ -309,7 +441,7 @@ async function scoutPass(
           const target = step.description || step.selector;
           if (!target) break;
           console.log(`[Scout] Step ${i + 1}/${steps.length}: click → ${target}`);
-          const coord = coordCache.get(target) ?? await resolveElement(page, target);
+          const coord = coordCache.get(target) ?? await resolveElement(page, target, viewport);
           if (!coordCache.has(target)) coordCache.set(target, coord);
 
           if (coord) {
@@ -338,7 +470,9 @@ async function scoutPass(
               console.warn(`[Scout] Click failed for: ${target}`);
             }
           } else {
-            console.warn(`[Scout] Could not locate: ${target}`);
+            console.warn(`[Scout] Could not locate: ${target}, skipping step ${i}`);
+            skippedSteps.push({ index: i, reason: `Could not locate: ${target}` });
+            break;
           }
           break;
         }
@@ -354,7 +488,7 @@ async function scoutPass(
           }
           await page.waitForTimeout(400);
           waypoints.push({
-            x: VIEWPORT.width / 2, y: VIEWPORT.height / 2,
+            x: viewport.width / 2, y: viewport.height / 2,
             timestamp: Date.now() - startTime,
             label: step.label || `scroll: ${pixels}px`,
             type: "scroll",
@@ -398,14 +532,16 @@ async function scoutPass(
           if (found) {
             console.log(`[Scout] scrollTo: found "${target}" after scrolling ${totalScrolled}px`);
           } else {
-            console.warn(`[Scout] scrollTo: could not find "${target}" after ${totalScrolled}px, continuing anyway`);
+            console.warn(`[Scout] scrollTo: could not find "${target}" after ${totalScrolled}px, skipping step ${i}`);
+            skippedSteps.push({ index: i, reason: `Could not find scroll target: ${target}` });
+            break;
           }
 
           // Small settle pause
           await page.waitForTimeout(500);
 
           waypoints.push({
-            x: VIEWPORT.width / 2, y: VIEWPORT.height / 2,
+            x: viewport.width / 2, y: viewport.height / 2,
             timestamp: Date.now() - startTime,
             label: step.label || `scrollTo: ${target}`,
             type: "scroll",
@@ -421,7 +557,7 @@ async function scoutPass(
           const target = step.description || step.selector;
           if (!target) break;
           console.log(`[Scout] Step ${i + 1}/${steps.length}: type → ${target}`);
-          const coord = coordCache.get(target) ?? await resolveElement(page, target);
+          const coord = coordCache.get(target) ?? await resolveElement(page, target, viewport);
           if (!coordCache.has(target)) coordCache.set(target, coord);
 
           if (coord) {
@@ -442,14 +578,19 @@ async function scoutPass(
               await page.keyboard.press("Control+a");
               await page.keyboard.press("Backspace");
               if (step.value) {
-                await page.keyboard.type(step.value, { delay: 50 });
+                const typingDuration = await typeNaturally(page, step.value);
+                // Update waypoint with actual typing duration
+                const lastWp = waypoints[waypoints.length - 1];
+                if (lastWp) lastWp.typingDuration = typingDuration;
               }
               await page.waitForTimeout(300);
             } catch {
               console.warn(`[Scout] Type failed for: ${target}`);
             }
           } else {
-            console.warn(`[Scout] Could not locate: ${target}`);
+            console.warn(`[Scout] Could not locate: ${target}, skipping step ${i}`);
+            skippedSteps.push({ index: i, reason: `Could not locate: ${target}` });
+            break;
           }
           break;
         }
@@ -468,6 +609,117 @@ async function scoutPass(
           });
           break;
         }
+
+        case "waitFor": {
+          const maxWait = step.maxWaitMs ?? 30000;
+          const wfStart = Date.now();
+          console.log(`[Scout] waitFor ${step.waitForType} "${step.waitForValue}" max ${maxWait}ms`);
+
+          if (step.waitForType === "text") {
+            try {
+              await page.waitForFunction(
+                (t: string) => document.body.innerText.toLowerCase().includes(t.toLowerCase()),
+                step.waitForValue!,
+                { timeout: maxWait, polling: 500 }
+              );
+            } catch { console.warn(`[Scout] waitFor text "${step.waitForValue}" timeout`); }
+          } else if (step.waitForType === "element") {
+            while (Date.now() - wfStart < maxWait) {
+              const nodes = await getAccessibilityTree(page);
+              if (matchA11yNode(step.waitForValue!, nodes)) break;
+              await page.waitForTimeout(500);
+            }
+          } else if (step.waitForType === "elementGone") {
+            while (Date.now() - wfStart < maxWait) {
+              const nodes = await getAccessibilityTree(page);
+              if (!matchA11yNode(step.waitForValue!, nodes)) break;
+              await page.waitForTimeout(500);
+            }
+          }
+          console.log(`[Scout] waitFor completed in ${Date.now() - wfStart}ms`);
+          break;
+        }
+
+        case "highlight": {
+          const target = step.description!;
+          console.log(`[Scout] Step ${i + 1}/${steps.length}: highlight → ${target}`);
+          const coord = coordCache.get(target) ?? await resolveElement(page, target, viewport);
+          if (!coordCache.has(target)) coordCache.set(target, coord);
+
+          if (coord) {
+            waypoints.push({
+              x: coord.x, y: coord.y,
+              timestamp: Date.now() - startTime,
+              label: `highlight: ${target}`,
+              type: "highlight",
+              duration: step.duration ?? 2000,
+            });
+            currentX = coord.x;
+            currentY = coord.y;
+            await page.waitForTimeout(step.duration ?? 2000);
+          } else {
+            console.warn(`[Scout] Could not locate: ${target}, skipping step ${i}`);
+            skippedSteps.push({ index: i, reason: `Could not locate: ${target}` });
+          }
+          break;
+        }
+
+        case "hover": {
+          const target = step.description!;
+          console.log(`[Scout] Step ${i + 1}/${steps.length}: hover → ${target}`);
+          const coord = coordCache.get(target) ?? await resolveElement(page, target, viewport);
+          if (!coordCache.has(target)) coordCache.set(target, coord);
+
+          if (coord) {
+            waypoints.push({
+              x: coord.x, y: coord.y,
+              timestamp: Date.now() - startTime,
+              label: step.label || `hover: ${target}`,
+              type: "hover",
+            });
+            currentX = coord.x;
+            currentY = coord.y;
+            await page.mouse.move(coord.x, coord.y, { steps: 10 });
+            await page.waitForTimeout(step.duration ?? 1000);
+          } else {
+            console.warn(`[Scout] Could not locate hover target: ${target}, skipping step ${i}`);
+            skippedSteps.push({ index: i, reason: `Could not locate hover target: ${target}` });
+          }
+          break;
+        }
+
+        case "select": {
+          const target = step.description!, value = step.value!;
+          console.log(`[Scout] Step ${i + 1}/${steps.length}: select "${value}" from "${target}"`);
+          try { await page.getByLabel(target).selectOption({ label: value }); }
+          catch { try { await page.locator("select").filter({ hasText: target }).first().selectOption({ label: value }); }
+                  catch (e) { console.warn(`[Scout] Select failed: ${e}`); skippedSteps.push({ index: i, reason: "select failed" }); } }
+          await page.waitForTimeout(300);
+          break;
+        }
+
+        case "keyCombo": {
+          console.log(`[Scout] Step ${i + 1}/${steps.length}: keyCombo → ${step.value}`);
+          await page.keyboard.press(step.value!);
+          await page.waitForTimeout(500);
+          break;
+        }
+
+        case "submit": {
+          console.log(`[Scout] Step ${i + 1}/${steps.length}: submit (Enter)`);
+          await page.keyboard.press("Enter");
+          await page.waitForTimeout(300);
+          break;
+        }
+      }
+    }
+
+    // Capture final-page screenshot for post-scout validation
+    if (finalScreenshotPath) {
+      try {
+        await page.screenshot({ path: finalScreenshotPath, type: "jpeg", fullPage: false });
+      } catch (err) {
+        console.warn(`[Scout] Failed to capture final screenshot: ${err instanceof Error ? err.message : err}`);
       }
     }
   } finally {
@@ -475,7 +727,7 @@ async function scoutPass(
     await browser.close();
   }
 
-  return waypoints;
+  return { waypoints, skippedSteps };
 }
 
 // ─── Recording pass ──────────────────────────────────────────────
@@ -488,14 +740,19 @@ async function recordingPass(
   steps: StepInstruction[],
   waypoints: CursorWaypoint[],
   jobDir: string,
+  viewport: Viewport,
   auth?: AuthOptions
 ): Promise<{ videoPath: string; duration: number; retimedWaypoints: CursorWaypoint[]; activitySegments: ActivitySegment[] }> {
   const videoPath = path.join(jobDir, "raw.webm");
 
-  const browser = await chromium.launch({ headless: true });
-  const context = await makeContext(browser, auth, {
+  const browser = await withTimeout(
+    chromium.launch({ headless: true }),
+    BROWSER_LAUNCH_TIMEOUT_MS,
+    "Browser launch"
+  );
+  const context = await makeContext(browser, viewport, auth, {
     dir: jobDir,
-    size: VIEWPORT,
+    size: viewport,
   });
   const page = await context.newPage();
 
@@ -560,11 +817,8 @@ async function recordingPass(
           if (!step.url) break;
           const navStart = Date.now() - startTime;
           await page.goto(step.url, { waitUntil: "domcontentloaded", timeout: 30000 });
-          try {
-            await page.waitForLoadState("networkidle", { timeout: 10000 });
-          } catch {
-            // networkidle can timeout on pages with persistent connections
-          }
+          await smartNavWait(page);
+          await dismissCookieBanner(page);
           await page.waitForTimeout(500);
           consumeWaypoint();
           activitySegments.push({ startMs: navStart, endMs: Date.now() - startTime, label: `navigate: ${step.url}` });
@@ -662,9 +916,10 @@ async function recordingPass(
           console.log(`[Recording] scrollTo → "${scrollToTarget}"`);
           const scrollToStart = Date.now() - startTime;
 
-          const MAX_SCROLL_ATTEMPTS = 30;
-          const SCROLL_INCREMENT = 300;
+          const MAX_SCROLL_ATTEMPTS = parseInt(process.env.MAX_SCROLL_ATTEMPTS ?? "100", 10);
+          const SCROLL_INCREMENT = 500;
           let totalScrolled = 0;
+          let lastHeight = 0;
 
           for (let attempt = 0; attempt < MAX_SCROLL_ATTEMPTS; attempt++) {
             const visible = await checkElementVisible(page, scrollToTarget);
@@ -686,6 +941,11 @@ async function recordingPass(
               await page.waitForTimeout(100);
             }
             totalScrolled += SCROLL_INCREMENT;
+
+            // Detect infinite scroll / lazy loading
+            const h = await page.evaluate(() => document.documentElement.scrollHeight);
+            if (h === lastHeight) break;
+            lastHeight = h;
           }
 
           await page.waitForTimeout(500);
@@ -736,7 +996,10 @@ async function recordingPass(
           await page.keyboard.press("Control+a");
           await page.keyboard.press("Backspace");
           if (step.value) {
-            await page.keyboard.type(step.value, { delay: 50 });
+            const typingDuration = await typeNaturally(page, step.value);
+            // Update retimed waypoint with actual typing duration
+            const lastRetimed = retimedWaypoints[retimedWaypoints.length - 1];
+            if (lastRetimed) lastRetimed.typingDuration = typingDuration;
           }
           // Short pause after typing completes
           await page.waitForTimeout(400);
@@ -753,6 +1016,178 @@ async function recordingPass(
 
         case "screenshot": {
           consumeWaypoint();
+          break;
+        }
+
+        case "waitFor": {
+          const maxWait = step.maxWaitMs ?? 30000;
+          const wfStart = Date.now();
+          const waitForStart = Date.now() - startTime;
+          console.log(`[Recording] waitFor ${step.waitForType} "${step.waitForValue}" max ${maxWait}ms`);
+
+          // Capture initial scroll position for auto-scroll following
+          const initialScrollY = await page.evaluate(() => window.scrollY).catch(() => 0);
+
+          // Run streaming detection in parallel if this looks like an AI response wait
+          const isStreamingWait = /response|answer|generated|reply/i.test(step.waitForValue || "");
+          const streamingPromise = isStreamingWait ? detectStreaming(page, maxWait) : Promise.resolve(null);
+
+          if (step.waitForType === "text") {
+            try {
+              await page.waitForFunction(
+                (t: string) => document.body.innerText.toLowerCase().includes(t.toLowerCase()),
+                step.waitForValue!,
+                { timeout: maxWait, polling: 500 }
+              );
+            } catch { console.warn(`[Recording] waitFor text "${step.waitForValue}" timeout`); }
+          } else if (step.waitForType === "element") {
+            while (Date.now() - wfStart < maxWait) {
+              const nodes = await getAccessibilityTree(page);
+              if (matchA11yNode(step.waitForValue!, nodes)) break;
+              await page.waitForTimeout(500);
+            }
+          } else if (step.waitForType === "elementGone") {
+            while (Date.now() - wfStart < maxWait) {
+              const nodes = await getAccessibilityTree(page);
+              if (!matchA11yNode(step.waitForValue!, nodes)) break;
+              await page.waitForTimeout(500);
+            }
+          }
+
+          const streamingResult = await streamingPromise;
+          const waitForEnd = Date.now() - startTime;
+          console.log(`[Recording] waitFor completed in ${Date.now() - wfStart}ms`);
+
+          // Auto-scroll following: adjust cursor position if page scrolled during wait
+          const finalScrollY = await page.evaluate(() => window.scrollY).catch(() => 0);
+          const scrollDelta = finalScrollY - initialScrollY;
+          if (scrollDelta > 50) {
+            const lastWp = retimedWaypoints[retimedWaypoints.length - 1];
+            if (lastWp) {
+              retimedWaypoints.push({
+                x: lastWp.x,
+                y: Math.max(50, lastWp.y - scrollDelta * 0.5),
+                timestamp: Date.now() - startTime,
+                label: "scroll-follow",
+                type: "follow",
+              });
+            }
+          }
+
+          activitySegments.push({
+            startMs: waitForStart,
+            endMs: waitForEnd,
+            label: `waitFor: ${step.waitForType}/${step.waitForValue}`,
+          });
+
+          if (streamingResult) {
+            activitySegments.push({
+              startMs: streamingResult.streamStart - startTime,
+              endMs: streamingResult.streamEnd - startTime,
+              label: `streaming: ${step.waitForValue}`,
+            });
+            console.log(`[Recording] Detected streaming window: ${streamingResult.streamEnd - streamingResult.streamStart}ms`);
+          }
+          break;
+        }
+
+        case "highlight": {
+          const target = step.description!;
+          const highlightWpIdx = waypointIdx;
+          if (highlightWpIdx >= waypoints.length) {
+            console.warn(`[Recording] No waypoint for highlight: ${target}, skipping`);
+            break;
+          }
+          const highlightScoutWp = waypoints[highlightWpIdx];
+
+          let highlightX = highlightScoutWp.x;
+          let highlightY = highlightScoutWp.y;
+          const verify = await timedVerify(target, { x: highlightScoutWp.x, y: highlightScoutWp.y });
+          if (!verify.matches && verify.newCoord) {
+            highlightX = verify.newCoord.x;
+            highlightY = verify.newCoord.y;
+          }
+
+          consumeWaypoint();
+          const lastRetimed = retimedWaypoints[retimedWaypoints.length - 1];
+          if (lastRetimed) {
+            lastRetimed.x = highlightX;
+            lastRetimed.y = highlightY;
+          }
+
+          const highlightActivityStart = Date.now() - startTime;
+          const dwellMs = step.duration ?? 2000;
+
+          // Move cursor to target (no click)
+          await page.mouse.move(highlightX, highlightY, { steps: 15 });
+          await page.waitForTimeout(100);
+          // Dwell for visual emphasis
+          await page.waitForTimeout(dwellMs);
+
+          activitySegments.push({
+            startMs: highlightActivityStart,
+            endMs: Date.now() - startTime,
+            label: `highlight: ${target}`,
+          });
+          break;
+        }
+
+        case "hover": {
+          const target = step.description!;
+          const hoverWpIdx = waypointIdx;
+          if (hoverWpIdx >= waypoints.length) {
+            console.warn(`[Recording] No waypoint for hover: ${target}, skipping`);
+            break;
+          }
+          const hoverScoutWp = waypoints[hoverWpIdx];
+
+          let hoverX = hoverScoutWp.x;
+          let hoverY = hoverScoutWp.y;
+          const verify = await timedVerify(target, { x: hoverScoutWp.x, y: hoverScoutWp.y });
+          if (!verify.matches && verify.newCoord) {
+            hoverX = verify.newCoord.x;
+            hoverY = verify.newCoord.y;
+          }
+
+          consumeWaypoint();
+          const lastRetimed = retimedWaypoints[retimedWaypoints.length - 1];
+          if (lastRetimed) {
+            lastRetimed.x = hoverX;
+            lastRetimed.y = hoverY;
+          }
+
+          const hoverActivityStart = Date.now() - startTime;
+          await page.mouse.move(hoverX, hoverY, { steps: 15 });
+          await page.waitForTimeout(step.duration ?? 1000);
+
+          activitySegments.push({
+            startMs: hoverActivityStart,
+            endMs: Date.now() - startTime,
+            label: `hover: ${target}`,
+          });
+          break;
+        }
+
+        case "select": {
+          const target = step.description!, value = step.value!;
+          console.log(`[Recording] Step select: "${value}" from "${target}"`);
+          try { await page.getByLabel(target).selectOption({ label: value }); }
+          catch { try { await page.locator("select").filter({ hasText: target }).first().selectOption({ label: value }); }
+                  catch (e) { console.warn(`[Recording] Select failed: ${e}`); } }
+          await page.waitForTimeout(300);
+          break;
+        }
+
+        case "keyCombo": {
+          console.log(`[Recording] Step keyCombo: ${step.value}`);
+          await page.keyboard.press(step.value!);
+          await page.waitForTimeout(500);
+          break;
+        }
+
+        case "submit": {
+          await page.keyboard.press("Enter");
+          await page.waitForTimeout(300);
           break;
         }
       }
@@ -783,33 +1218,58 @@ async function recordingPass(
 }
 
 // ─── Main entry point ─────────────────────────────────────────────
+export interface ExecuteFlowOptions {
+  flowDescription?: string;  // for post-scout validation; if absent, skip validation
+  captureTier?: CaptureTier | string; // per-job override; falls back to env default
+}
+
 export async function executeFlow(
   jobId: string,
   steps: StepInstruction[],
   onProgress?: (step: number, total: number) => void,
-  auth?: AuthOptions
+  auth?: AuthOptions,
+  options?: ExecuteFlowOptions
 ): Promise<ExecutionResult> {
-  // Set up cost tracking for this job
-  setJobIdForCostTracking(jobId);
+  // Resolve viewport per-job (no process.env mutation; safe under concurrency)
+  const viewport = resolveViewport(options?.captureTier);
+  console.log(`[Executor] Job ${jobId} viewport: ${viewport.width}x${viewport.height}`);
 
   const jobDir = path.join(VIDEOS_DIR, jobId);
   fs.mkdirSync(jobDir, { recursive: true });
 
   const videoPath = path.join(jobDir, "raw.webm");
   const eventsPath = path.join(jobDir, "events.json");
+  const finalShotPath = path.join(jobDir, "scout-final.jpg");
 
   // Pass 1: Scout — resolve all elements, build cursor path
   console.log(`[Executor] === Scout pass ===`);
-  const scoutPromise = scoutPass(steps, onProgress, auth);
-  const scoutTimeout = new Promise<CursorWaypoint[]>((_, reject) =>
+  const scoutPromise = scoutPass(steps, viewport, onProgress, auth, finalShotPath);
+  const scoutTimeout = new Promise<{ waypoints: CursorWaypoint[]; skippedSteps: Array<{ index: number; reason: string }> }>((_, reject) =>
     setTimeout(() => reject(new Error("Scout pass timed out after 180s")), 180000)
   );
-  const waypoints = await Promise.race([scoutPromise, scoutTimeout]);
-  console.log(`[Executor] Scout complete: ${waypoints.length} waypoints`);
+  const { waypoints, skippedSteps } = await Promise.race([scoutPromise, scoutTimeout]);
+  console.log(`[Executor] Scout complete: ${waypoints.length} waypoints, ${skippedSteps.length} skipped`);
+  if (skippedSteps.length > 0) {
+    for (const s of skippedSteps) {
+      console.warn(`[Executor] Skipped step ${s.index}: ${s.reason}`);
+    }
+  }
+
+  // Post-scout validation (Q6) — only if a flow description is provided.
+  // Throws on failure so the retry orchestrator in route.ts can re-run the
+  // pipeline with the failure as context.
+  if (options?.flowDescription && fs.existsSync(finalShotPath)) {
+    console.log(`[Executor] === Post-scout validation ===`);
+    const v = await validateFlowOutcome(finalShotPath, options.flowDescription);
+    if (!v.ok) {
+      throw new Error(`Validation failed: ${v.reason}`);
+    }
+    console.log(`[Executor] Validation passed`);
+  }
 
   // Pass 2: Recording — fast replay with video capture
   console.log(`[Executor] === Recording pass ===`);
-  const { duration, retimedWaypoints, activitySegments } = await recordingPass(steps, waypoints, jobDir, auth);
+  const { duration, retimedWaypoints, activitySegments } = await recordingPass(steps, waypoints, jobDir, viewport, auth);
   console.log(`[Executor] Recording complete: ${duration}ms, ${activitySegments.length} activity segments`);
 
   // Build event log from re-timed waypoints (Remotion uses these for cursor + zoom)
@@ -826,7 +1286,7 @@ export async function executeFlow(
   const eventLog: EventLog = {
     events,
     duration,
-    viewport: VIEWPORT,
+    viewport,
     url: steps.find((s) => s.action === "navigate")?.url || "",
     activitySegments,
   };

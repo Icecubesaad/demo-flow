@@ -1,0 +1,7 @@
+node_modules
+.next
+videos
+audit.log
+.env
+.env.local
+.git

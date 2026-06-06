@@ -1,6 +1,7 @@
 import React from "react";
 import {
   AbsoluteFill,
+  Sequence,
   useVideoConfig,
   Video,
   staticFile,
@@ -9,6 +10,7 @@ import { GradientBackground } from "../components/GradientBackground";
 import { MacWindowFrame } from "../components/MacWindowFrame";
 import { ZoomTransform } from "../components/ZoomTransform";
 import { BlurredCursorLayer } from "../components/BlurredCursorLayer";
+import { EndCard } from "../components/EndCard";
 import { EventLog } from "../types";
 
 export interface DemoVideoProps {
@@ -81,6 +83,7 @@ export const DemoVideo: React.FC<DemoVideoProps> = ({
             viewportHeight={finalContentHeight}
             recordingWidth={recordingViewport.width}
             recordingHeight={recordingViewport.height}
+            activitySegments={eventLog.activitySegments}
           >
             {/* Raw browser recording */}
             <Video
@@ -104,6 +107,14 @@ export const DemoVideo: React.FC<DemoVideoProps> = ({
           </ZoomTransform>
         </MacWindowFrame>
       </div>
+
+      {/* End Card — last 2 seconds */}
+      <Sequence
+        from={eventLog.duration > 0 ? Math.max(1, eventLog.duration / 1000 * 30 - 60) : 1}
+        durationInFrames={60}
+      >
+        <EndCard url={eventLog.url} />
+      </Sequence>
     </AbsoluteFill>
   );
 };
