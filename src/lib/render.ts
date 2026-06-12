@@ -7,8 +7,9 @@ import { EventLog } from "@/remotion/types";
 import { trimDeadTime } from "@/lib/trim";
 import { checkRecordingQuality } from "@/lib/quality-gate";
 import { uploadVideoToStorage } from "@/lib/storage";
+import { getProjectRoot } from "@/lib/project-root";
 
-const VIDEOS_DIR = path.join(process.cwd(), "videos");
+const VIDEOS_DIR = path.join(getProjectRoot(), "videos");
 
 // ─── Bundle cache ──────────────────────────────────────────────────
 // bundle() takes 15-25s. Cache it across renders within the same
@@ -20,8 +21,8 @@ async function getBundle(): Promise<string> {
   if (cachedBundleLocation) return cachedBundleLocation;
   if (cachedBundlePromise) return cachedBundlePromise;
   cachedBundlePromise = bundle({
-    entryPoint: path.resolve(process.cwd(), "src", "remotion", "index.tsx"),
-    publicDir: path.resolve(process.cwd(), "public"),
+    entryPoint: path.resolve(getProjectRoot(), "src", "remotion", "index.tsx"),
+    publicDir: path.resolve(getProjectRoot(), "public"),
   }).then((loc) => {
     // Remotion's serveUrl expects the raw filesystem path to the bundle directory.
     // It will serve it via a local HTTP server internally.
@@ -79,7 +80,7 @@ export async function renderCinematicVideo(
   const eventsForRender = trimmedEventLog;
 
   // Copy the video to public dir so Remotion can access it via staticFile
-  const publicDir = path.join(process.cwd(), "public", "jobs", jobId);
+  const publicDir = path.join(getProjectRoot(), "public", "jobs", jobId);
   fs.mkdirSync(publicDir, { recursive: true });
   const publicVideoPath = path.join(publicDir, "recording.mp4");
   try {

@@ -3,6 +3,7 @@ import sharp from "sharp";
 import type { Page } from "playwright";
 import { trackOpenAICall } from "@/lib/cost-tracker";
 import { getAccessibilityTree, matchA11yNode } from "@/lib/a11y-tree";
+import { isOpenRouter, getSecondaryModel } from "@/lib/model-config";
 
 // ─── Types ──────────────────────────────────────────────────────────
 
@@ -28,18 +29,6 @@ interface ElementHint {
   h: number;
 }
 
-// ─── Model selection ────────────────────────────────────────────────
-
-function isOpenRouter(): boolean {
-  return !process.env.OPENAI_API_KEY && !!process.env.OPENROUTER_API_KEY;
-}
-
-function getModelId(): string {
-  const envModel = process.env.DEMOFLOW_VISION_MODEL;
-  if (envModel) return envModel;
-  const prefix = isOpenRouter() ? "openai/" : "";
-  return `${prefix}gpt-4.1-mini`;
-}
 
 // ─── Prompt templates ───────────────────────────────────────────────
 
@@ -82,7 +71,7 @@ async function getPageElementHints(page: Page): Promise<ElementHint[]> {
       x: number; y: number; w: number; h: number;
     }> = [];
     const selectors =
-      'a, button, input, textarea, select, [role="button"], [role="link"], [role="tab"], h1, h2, h3, [onclick]';
+      'a, button, input, textarea, select, [role="button"], [role="link"], [role="tab"], [role="option"], [role="menuitem"], h1, h2, h3, [onclick], li, .custom-dropdown-item, [class*="dropdown-item"], [class*="select-option"]';
     document.querySelectorAll(selectors).forEach((el, idx) => {
       const htmlEl = el as HTMLElement;
       const text = (htmlEl.textContent || "").trim().slice(0, 80);
@@ -385,7 +374,7 @@ export async function resolveElementWithVision(
     opts?.previousFailure
   );
 
-  const model = getModelId();
+  const model = getSecondaryModel();
   const client = new OpenAI({
     apiKey,
     ...(isOpenRouter() ? {
@@ -437,7 +426,7 @@ export async function resolveElementWithVision(
           ],
           response_format: { type: "json_object" },
           temperature: 0,
-          max_tokens: 200,
+          max_completion_tokens: 200,
         },
         { signal: controller.signal }
       );

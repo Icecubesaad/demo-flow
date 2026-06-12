@@ -5,6 +5,7 @@ import path from "path";
 import os from "os";
 import OpenAI from "openai";
 import { trackOpenAICall } from "@/lib/cost-tracker";
+import { isOpenRouter, getSecondaryModel } from "@/lib/model-config";
 
 export async function checkRecordingQuality(
   videoPath: string
@@ -57,7 +58,7 @@ export async function checkRecordingQuality(
   }
 
   const variance = means.reduce((sum, m) => sum + Math.pow(m - means[0], 2), 0) / means.length;
-  if (variance < 5) {
+  if (variance < 0.0001) {
     return { pass: false, reason: "stuck/blank" };
   }
 
@@ -65,17 +66,6 @@ export async function checkRecordingQuality(
 }
 
 // ─── Post-scout validation ─────────────────────────────────────────
-
-function isOpenRouter(): boolean {
-  return !process.env.OPENAI_API_KEY && !!process.env.OPENROUTER_API_KEY;
-}
-
-function getValidationModel(): string {
-  const envModel = process.env.DEMOFLOW_VISION_MODEL;
-  if (envModel) return envModel;
-  const prefix = isOpenRouter() ? "openai/" : "";
-  return `${prefix}gpt-4.1-mini`;
-}
 
 /**
  * Ask a vision model whether the final-page screenshot plausibly matches
@@ -113,7 +103,7 @@ export async function validateFlowOutcome(
     return { ok: true };
   }
 
-  const model = getValidationModel();
+  const model = getSecondaryModel();
   const client = new OpenAI({
     apiKey,
     ...(isOpenRouter()
@@ -161,7 +151,7 @@ Respond with JSON only: {"ok": true} OR {"ok": false, "reason": "<one short sent
         ],
         response_format: { type: "json_object" },
         temperature: 0,
-        max_tokens: 100,
+        max_completion_tokens: 100,
       },
       { signal: controller.signal }
     );

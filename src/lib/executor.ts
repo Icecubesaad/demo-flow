@@ -4,10 +4,11 @@ import { resolveElementWithVision, verifyCoordinate, checkElementVisible } from 
 import { getAccessibilityTree, matchA11yNode } from "@/lib/a11y-tree";
 import { moderateScreenshot } from "@/lib/content-moderate";
 import { validateFlowOutcome } from "@/lib/quality-gate";
+import { getProjectRoot } from "@/lib/project-root";
 import path from "path";
 import fs from "fs";
 
-const CAPTURE_PRESETS = {
+export const CAPTURE_PRESETS = {
   laptop: { width: 1440, height: 900 },  // Laptop — content fills naturally, best for most sites
   hd:     { width: 1920, height: 1080 }, // Full HD — good for wide sites
   qhd:    { width: 2560, height: 1440 }, // QHD — only for ultra-wide dashboards
@@ -27,7 +28,8 @@ export function resolveViewport(tier?: CaptureTier | string): Viewport {
   const envTier = (process.env.DEMOFLOW_CAPTURE_TIER ?? "laptop") as CaptureTier;
   return CAPTURE_PRESETS[envTier in CAPTURE_PRESETS ? envTier : "laptop"];
 }
-const VIDEOS_DIR = path.join(process.cwd(), "videos");
+
+const VIDEOS_DIR = path.join(getProjectRoot(), "videos");
 const BROWSER_LAUNCH_TIMEOUT_MS = 20_000;
 
 function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
@@ -185,7 +187,7 @@ async function resolveElement(
   page: Page,
   description: string,
   viewport: Viewport
-): Promise<{ x: number; y: number } | null> {
+): Promise<{ x: number; y: number; boundingBox?: { x: number; y: number; width: number; height: number } } | null> {
   const strippedDesc = stripElementDescription(description);
 
   // 1. Try vision-grounded resolution (screenshot + GPT-4.1-mini)
@@ -208,7 +210,18 @@ async function resolveElement(
         console.log(
           `[Executor] Vision resolved "${description}" → (${visionResult.x}, ${visionResult.y}) conf=${visionResult.confidence.toFixed(2)}`
         );
-        return { x: visionResult.x, y: visionResult.y };
+        let boundingBox = undefined;
+        try {
+          boundingBox = await page.evaluate(({ x, y }) => {
+            const el = document.elementFromPoint(x, y);
+            if (el) {
+              const rect = el.getBoundingClientRect();
+              return { x: rect.x, y: rect.y, width: rect.width, height: rect.height };
+            }
+            return null;
+          }, { x: visionResult.x, y: visionResult.y });
+        } catch {}
+        return { x: visionResult.x, y: visionResult.y, boundingBox: boundingBox || undefined };
       }
     }
     if (visionResult) {
@@ -320,15 +333,19 @@ async function resolveElement(
 }
 
 /**
- * Get the center coordinates of a locator.
+ * Get the center coordinates of a locator, plus the full bounding box.
  */
 async function getLocatorCenter(
   locator: Locator
-): Promise<{ x: number; y: number } | null> {
+): Promise<{ x: number; y: number; boundingBox?: { x: number; y: number; width: number; height: number } } | null> {
   try {
     const box = await locator.boundingBox({ timeout: 3000 });
     if (!box) return null;
-    return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    return {
+      x: box.x + box.width / 2,
+      y: box.y + box.height / 2,
+      boundingBox: { x: box.x, y: box.y, width: box.width, height: box.height },
+    };
   } catch {
     return null;
   }
@@ -341,9 +358,15 @@ interface CursorWaypoint {
   y: number;
   timestamp: number; // ms from start of recording
   label?: string;
-  type?: "click" | "type" | "navigate" | "scroll" | "screenshot" | "highlight" | "follow" | "hover";
+  type?: "click" | "type" | "navigate" | "scroll" | "screenshot" | "highlight" | "follow" | "hover" | "select";
   typingDuration?: number;
   duration?: number;
+  // ── Select overlay fields ──
+  options?: string[];
+  selectedValue?: string;
+  selectDuration?: number;
+  // ── Bounding box for zoom panning ──
+  boundingBox?: { x: number; y: number; width: number; height: number };
 }
 
 // ─── Scout pass ──────────────────────────────────────────────────
@@ -372,28 +395,7 @@ async function scoutPass(
   let firstNavigate = true;
 
   // Cache for resolved coordinates per page
-  const coordCache = new Map<string, { x: number; y: number } | null>();
-
-  async function preResolve(fromIndex: number): Promise<void> {
-    // Only pre-resolve click/type/hover steps BEFORE the next scrollTo/navigate.
-    // Elements after a scroll won't be visible yet, so resolving them is wasteful.
-    const upcoming: StepInstruction[] = [];
-    for (let j = fromIndex; j < steps.length; j++) {
-      const s = steps[j];
-      if (s.action === "scrollTo" || s.action === "navigate" || s.action === "scroll") break;
-      if (s.action === "click" || s.action === "type" || s.action === "highlight" || s.action === "hover") {
-        upcoming.push(s);
-        if (upcoming.length >= 3) break;
-      }
-    }
-    for (const step of upcoming) {
-      const target = step.description || step.selector;
-      if (!target || coordCache.has(target)) continue;
-      console.log(`[Scout] Pre-resolving: ${target}`);
-      const coord = await resolveElement(page, target, viewport);
-      coordCache.set(target, coord);
-    }
-  }
+  const coordCache = new Map<string, { x: number; y: number; boundingBox?: { x: number; y: number; width: number; height: number } } | null>();
 
   try {
     for (let i = 0; i < steps.length; i++) {
@@ -421,7 +423,6 @@ async function scoutPass(
             type: "navigate",
           });
           coordCache.clear();
-          await preResolve(i + 1);
 
           if (firstNavigate) {
             firstNavigate = false;
@@ -450,6 +451,7 @@ async function scoutPass(
               timestamp: Date.now() - startTime,
               label: step.label || `click: ${target}`,
               type: "click",
+              boundingBox: coord.boundingBox,
             });
             currentX = coord.x;
             currentY = coord.y;
@@ -464,7 +466,6 @@ async function scoutPass(
               if (urlBefore !== urlAfter) {
                 console.log(`[Scout] Page navigated: ${urlBefore} → ${urlAfter}`);
                 coordCache.clear();
-                await preResolve(i + 1);
               }
             } catch {
               console.warn(`[Scout] Click failed for: ${target}`);
@@ -549,7 +550,6 @@ async function scoutPass(
 
           // Clear coord cache since page content changed after scroll
           coordCache.clear();
-          await preResolve(i + 1);
           break;
         }
 
@@ -568,6 +568,7 @@ async function scoutPass(
               label: step.label || `type into: ${target}`,
               type: "type",
               typingDuration,
+              boundingBox: coord.boundingBox,
             });
             currentX = coord.x;
             currentY = coord.y;
@@ -653,6 +654,7 @@ async function scoutPass(
               label: `highlight: ${target}`,
               type: "highlight",
               duration: step.duration ?? 2000,
+              boundingBox: coord.boundingBox,
             });
             currentX = coord.x;
             currentY = coord.y;
@@ -676,6 +678,7 @@ async function scoutPass(
               timestamp: Date.now() - startTime,
               label: step.label || `hover: ${target}`,
               type: "hover",
+              boundingBox: coord.boundingBox,
             });
             currentX = coord.x;
             currentY = coord.y;
@@ -689,11 +692,99 @@ async function scoutPass(
         }
 
         case "select": {
-          const target = step.description!, value = step.value!;
+          const target = step.description!, value = step.value || step.text!;
           console.log(`[Scout] Step ${i + 1}/${steps.length}: select "${value}" from "${target}"`);
-          try { await page.getByLabel(target).selectOption({ label: value }); }
-          catch { try { await page.locator("select").filter({ hasText: target }).first().selectOption({ label: value }); }
-                  catch (e) { console.warn(`[Scout] Select failed: ${e}`); skippedSteps.push({ index: i, reason: "select failed" }); } }
+
+          // 1. Try to find a native select element first
+          let selectLocator = page.getByLabel(target);
+          let selectCount = await selectLocator.count().catch(() => 0);
+          if (!selectCount) {
+            selectLocator = page.locator("select").filter({ hasText: target }).first();
+            selectCount = await selectLocator.count().catch(() => 0);
+          }
+          if (!selectCount) {
+            selectLocator = page.locator(`select#${target}, select[name="${target}"]`).first();
+            selectCount = await selectLocator.count().catch(() => 0);
+          }
+
+          // If a visible native select element is found, use it
+          if (selectCount > 0 && await selectLocator.isVisible().catch(() => false)) {
+            const coord = await getLocatorCenter(selectLocator);
+            if (coord) {
+              const optionLabels = await selectLocator.locator("option").allTextContents().catch(() => [] as string[]);
+              try { await selectLocator.selectOption({ label: value }); }
+              catch (e) { console.warn(`[Scout] Native select failed: ${e}`); }
+
+              waypoints.push({
+                x: coord.x,
+                y: coord.y,
+                timestamp: Date.now() - startTime,
+                label: `select: ${value}`,
+                type: "select",
+                options: optionLabels.filter(Boolean),
+                selectedValue: value,
+                selectDuration: 1200,
+                boundingBox: coord.boundingBox,
+              });
+              currentX = coord.x;
+              currentY = coord.y;
+              await page.waitForTimeout(300);
+              break;
+            }
+          }
+
+          // 2. Custom dropdown fallback path (button + ul/li listbox)
+          console.log(`[Scout] Custom dropdown path for "${target}"`);
+          const dropdownTriggerCoord = await resolveElement(page, target, viewport);
+          if (dropdownTriggerCoord) {
+            // Check if custom dropdown is already open (options are visible)
+            const isDropdownOpen = await page.evaluate(() => {
+              const sel = '.custom-dropdown-item, [role="option"], [role="menuitem"], li[class*="option"], li[class*="item"]';
+              return Array.from(document.querySelectorAll(sel)).some(el => {
+                const rect = el.getBoundingClientRect();
+                return rect.width > 0 && rect.height > 0 && window.getComputedStyle(el).display !== 'none';
+              });
+            });
+
+            // Always push the trigger click waypoint for smooth cursor pathing and camera zooming
+            waypoints.push({
+              x: dropdownTriggerCoord.x,
+              y: dropdownTriggerCoord.y,
+              timestamp: Date.now() - startTime,
+              label: `open dropdown: ${target}`,
+              type: "click",
+              boundingBox: dropdownTriggerCoord.boundingBox,
+            });
+
+            if (!isDropdownOpen) {
+              await page.mouse.click(dropdownTriggerCoord.x, dropdownTriggerCoord.y);
+              await page.waitForTimeout(600); // Wait for dropdown open animation
+            } else {
+              console.log(`[Scout] Dropdown already open, skipping trigger click`);
+            }
+
+            // Locate and click the option
+            console.log(`[Scout] Locating option "${value}" inside custom dropdown`);
+            const optionCoord = await resolveElement(page, value, viewport);
+            if (optionCoord) {
+              waypoints.push({
+                x: optionCoord.x,
+                y: optionCoord.y,
+                timestamp: Date.now() - startTime,
+                label: `click option: ${value}`,
+                type: "click",
+                boundingBox: optionCoord.boundingBox,
+              });
+              await page.mouse.click(optionCoord.x, optionCoord.y);
+              await page.waitForTimeout(500);
+            } else {
+              console.warn(`[Scout] Could not locate option "${value}" in custom dropdown`);
+              skippedSteps.push({ index: i, reason: `Could not locate option "${value}"` });
+            }
+          } else {
+            console.warn(`[Scout] Could not locate dropdown trigger: ${target}`);
+            skippedSteps.push({ index: i, reason: `Could not locate dropdown trigger: ${target}` });
+          }
           await page.waitForTimeout(300);
           break;
         }
@@ -1169,12 +1260,121 @@ async function recordingPass(
         }
 
         case "select": {
-          const target = step.description!, value = step.value!;
+          const target = step.description!, value = step.value || step.text!;
           console.log(`[Recording] Step select: "${value}" from "${target}"`);
-          try { await page.getByLabel(target).selectOption({ label: value }); }
-          catch { try { await page.locator("select").filter({ hasText: target }).first().selectOption({ label: value }); }
-                  catch (e) { console.warn(`[Recording] Select failed: ${e}`); } }
-          await page.waitForTimeout(300);
+
+          const selectWpIdx = waypointIdx;
+          if (selectWpIdx >= waypoints.length) {
+            console.warn(`[Recording] No waypoint for select: ${target}, skipping`);
+            break;
+          }
+          const scoutWp = waypoints[selectWpIdx];
+
+          // Check if custom dropdown (uses two click waypoints)
+          if (scoutWp.type === "click") {
+            console.log(`[Recording] Replaying custom select dropdown via click waypoints`);
+            
+            // 1. Move to trigger and click
+            let triggerX = scoutWp.x;
+            let triggerY = scoutWp.y;
+            const verifyTrigger = await timedVerify(target, { x: scoutWp.x, y: scoutWp.y });
+            if (!verifyTrigger.matches && verifyTrigger.newCoord) {
+              triggerX = verifyTrigger.newCoord.x;
+              triggerY = verifyTrigger.newCoord.y;
+            }
+            consumeWaypoint();
+            const lastRetimed1 = retimedWaypoints[retimedWaypoints.length - 1];
+            if (lastRetimed1) {
+              lastRetimed1.x = triggerX;
+              lastRetimed1.y = triggerY;
+            }
+
+            const clickActivityStart = Date.now() - startTime;
+            await page.mouse.move(triggerX, triggerY, { steps: 15 });
+
+            // Check if dropdown is already open
+            const isDropdownOpen = await page.evaluate(() => {
+              const sel = '.custom-dropdown-item, [role="option"], [role="menuitem"], li[class*="option"], li[class*="item"]';
+              return Array.from(document.querySelectorAll(sel)).some(el => {
+                const rect = el.getBoundingClientRect();
+                return rect.width > 0 && rect.height > 0 && window.getComputedStyle(el).display !== 'none';
+              });
+            });
+
+            if (!isDropdownOpen) {
+              await page.mouse.click(triggerX, triggerY);
+              await page.waitForTimeout(600); // Animation wait
+            } else {
+              console.log(`[Recording] Dropdown already open, skipping trigger click`);
+              await page.waitForTimeout(200); // Brief pause instead of full open animation
+            }
+            
+            activitySegments.push({
+              startMs: clickActivityStart,
+              endMs: Date.now() - startTime,
+              label: `open dropdown: ${target}`,
+            });
+
+            // 2. Move to option and click
+            if (waypointIdx >= waypoints.length) {
+              console.warn(`[Recording] Missing second waypoint for custom select: ${value}`);
+              break;
+            }
+            const optionScoutWp = waypoints[waypointIdx];
+            let optionX = optionScoutWp.x;
+            let optionY = optionScoutWp.y;
+            const verifyOption = await timedVerify(value, { x: optionScoutWp.x, y: optionScoutWp.y });
+            if (!verifyOption.matches && verifyOption.newCoord) {
+              optionX = verifyOption.newCoord.x;
+              optionY = verifyOption.newCoord.y;
+            }
+            consumeWaypoint();
+            const lastRetimed2 = retimedWaypoints[retimedWaypoints.length - 1];
+            if (lastRetimed2) {
+              lastRetimed2.x = optionX;
+              lastRetimed2.y = optionY;
+            }
+
+            const optionActivityStart = Date.now() - startTime;
+            await page.mouse.move(optionX, optionY, { steps: 15 });
+            await page.mouse.click(optionX, optionY);
+            await page.waitForTimeout(500);
+
+            activitySegments.push({
+              startMs: optionActivityStart,
+              endMs: Date.now() - startTime,
+              label: `click option: ${value}`,
+            });
+
+          } else {
+            // Standard visible native select path
+            let selectX = scoutWp.x;
+            let selectY = scoutWp.y;
+            consumeWaypoint();
+            const lastRetimed = retimedWaypoints[retimedWaypoints.length - 1];
+            if (lastRetimed) {
+              lastRetimed.x = selectX;
+              lastRetimed.y = selectY;
+            }
+
+            const selectActivityStart = Date.now() - startTime;
+            await page.mouse.move(selectX, selectY, { steps: 15 });
+            await page.mouse.click(selectX, selectY);
+            await page.waitForTimeout(100);
+
+            try { await page.getByLabel(target).selectOption({ label: value }); }
+            catch { try { await page.locator("select").filter({ hasText: target }).first().selectOption({ label: value }); }
+                    catch (e) { console.warn(`[Recording] Select failed: ${e}`); } }
+
+            const selectDur = lastRetimed?.selectDuration || 1200;
+            await page.waitForTimeout(selectDur);
+
+            activitySegments.push({
+              startMs: selectActivityStart,
+              endMs: Date.now() - startTime,
+              label: `select: ${value}`,
+            });
+          }
           break;
         }
 
@@ -1281,6 +1481,11 @@ export async function executeFlow(
     type: wp.type,
     typingDuration: wp.typingDuration,
     causedNavigation: (wp as any).causedNavigation || undefined,
+    duration: wp.duration,
+    options: wp.options,
+    selectedValue: wp.selectedValue,
+    selectDuration: wp.selectDuration,
+    boundingBox: wp.boundingBox,
   }));
 
   const eventLog: EventLog = {

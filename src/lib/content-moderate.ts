@@ -1,6 +1,7 @@
 import OpenAI from "openai";
 import fs from "fs";
 import { trackOpenAICall } from "@/lib/cost-tracker";
+import { getSecondaryModel } from "@/lib/model-config";
 
 interface ModerationResult {
   safe: boolean;
@@ -14,7 +15,7 @@ export async function moderateScreenshot(imagePath: string): Promise<ModerationR
     return { safe: true };
   }
 
-  const model = process.env.DEMOFLOW_VISION_MODEL ?? "gpt-4.1-mini";
+  const model = getSecondaryModel();
   const client = new OpenAI({
     apiKey,
     ...(process.env.OPENROUTER_API_KEY ? {
@@ -54,7 +55,7 @@ Be lenient. Normal e-commerce/dating/news/adult-themed-but-non-explicit content 
         },
       ],
       response_format: { type: "json_object" },
-      max_tokens: 200,
+      max_completion_tokens: 200,
       temperature: 0,
     });
 

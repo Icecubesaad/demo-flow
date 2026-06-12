@@ -17,8 +17,9 @@ export interface CursorState {
   isTypeTarget: boolean; // target is a type event (zoom should stay longer)
   typingDuration: number; // ms of typing (for zoom to persist)
   nextTargetIsClose: boolean; // next target is nearby — don't zoom out
-  currentTargetType: "click" | "type" | "highlight" | null; // type of the current stationary target
+  currentTargetType: "click" | "type" | "highlight" | "select" | "hover" | null; // type of the current stationary target
   movedFromCloseTarget: boolean; // cursor moved from a nearby previous target — stay zoomed
+  targetBoundingBox?: { x: number; y: number; width: number; height: number }; // target bounding box in content coords
 }
 
 // How long the cursor takes to move from one point to the next
@@ -89,18 +90,37 @@ export function computeCursorState(
         );
         firstTargetIsClose = distRecording < CLOSE_TARGET_THRESHOLD_PX;
       }
+      // Calculate targetX and targetY for camera zoom
+      let zoomTargetX = toX;
+      let zoomTargetY = toY;
+      let targetBBox = undefined;
+      if (firstTarget.boundingBox) {
+        // Map target bounding box to content coordinates
+        targetBBox = {
+          x: mapX(firstTarget.boundingBox.x),
+          y: mapY(firstTarget.boundingBox.y),
+          width: mapX(firstTarget.boundingBox.width),
+          height: mapY(firstTarget.boundingBox.height),
+        };
+        if (firstTarget.type === "type") {
+          zoomTargetX = targetBBox.x + 40;
+          zoomTargetY = targetBBox.y + targetBBox.height / 2;
+        }
+      }
+
       return {
         x, y,
         visible: true,
         approaching: true,
         approachProgress: progress,
-        targetX: toX,
-        targetY: toY,
+        targetX: zoomTargetX,
+        targetY: zoomTargetY,
         isTypeTarget: firstTarget.type === "type",
         typingDuration: firstTarget.typingDuration || 0,
         nextTargetIsClose: firstTargetIsClose,
         currentTargetType: null, // no previous target yet
         movedFromCloseTarget: false, // no previous target to move from
+        targetBoundingBox: targetBBox,
       };
     }
     // Not moving yet — cursor hidden
@@ -180,18 +200,37 @@ export function computeCursorState(
       // If the previous target caused a page navigation, we came from a different page
       const prevCausedNav = targets[lastIdx].causedNavigation === true;
       const movedFromCloseTarget = distFromPrevRecording < CLOSE_TARGET_THRESHOLD_PX && !prevCausedNav;
+      // Calculate targetX and targetY for camera zoom
+      let zoomTargetX = toX;
+      let zoomTargetY = toY;
+      let targetBBox = undefined;
+      if (nextTarget.boundingBox) {
+        // Map target bounding box to content coordinates
+        targetBBox = {
+          x: mapX(nextTarget.boundingBox.x),
+          y: mapY(nextTarget.boundingBox.y),
+          width: mapX(nextTarget.boundingBox.width),
+          height: mapY(nextTarget.boundingBox.height),
+        };
+        if (nextTarget.type === "type") {
+          zoomTargetX = targetBBox.x + 40;
+          zoomTargetY = targetBBox.y + targetBBox.height / 2;
+        }
+      }
+
       return {
         x, y,
         visible: true,
         approaching: true,
         approachProgress: rawProgress,
-        targetX: toX,
-        targetY: toY,
+        targetX: zoomTargetX,
+        targetY: zoomTargetY,
         isTypeTarget: nextTarget.type === "type",
         typingDuration: nextTarget.typingDuration || 0,
         nextTargetIsClose: approachingTargetIsClose,
         currentTargetType: prevTargetType,
         movedFromCloseTarget,
+        targetBoundingBox: targetBBox,
       };
     }
   }
@@ -208,6 +247,24 @@ export function computeCursorState(
     nextTargetIsClose = distRecording < CLOSE_TARGET_THRESHOLD_PX && !currentCausedNav;
   }
 
+  // Calculate targetX and targetY for camera zoom
+  let zoomTargetX = cursorX;
+  let zoomTargetY = cursorY;
+  let targetBBox = undefined;
+  const lastTarget = lastIdx >= 0 ? targets[lastIdx] : null;
+  if (lastTarget && lastTarget.boundingBox) {
+    targetBBox = {
+      x: mapX(lastTarget.boundingBox.x),
+      y: mapY(lastTarget.boundingBox.y),
+      width: mapX(lastTarget.boundingBox.width),
+      height: mapY(lastTarget.boundingBox.height),
+    };
+    if (lastTarget.type === "type") {
+      zoomTargetX = targetBBox.x + 40;
+      zoomTargetY = targetBBox.y + targetBBox.height / 2;
+    }
+  }
+
   // Cursor is stationary at the last target
   return {
     x: cursorX,
@@ -215,13 +272,14 @@ export function computeCursorState(
     visible,
     approaching: false,
     approachProgress: 1,
-    targetX: cursorX,
-    targetY: cursorY,
+    targetX: zoomTargetX,
+    targetY: zoomTargetY,
     isTypeTarget: lastIdx >= 0 ? targets[lastIdx].type === "type" : false,
     typingDuration: lastIdx >= 0 ? targets[lastIdx].typingDuration || 0 : 0,
     nextTargetIsClose,
-    currentTargetType: lastIdx >= 0 ? (targets[lastIdx].type as "click" | "type" | "highlight") : null,
+    currentTargetType: lastIdx >= 0 ? (targets[lastIdx].type as "click" | "type" | "highlight" | "select" | "hover") : null,
     movedFromCloseTarget: false, // stationary — not moving from anywhere
+    targetBoundingBox: targetBBox,
   };
 }
 

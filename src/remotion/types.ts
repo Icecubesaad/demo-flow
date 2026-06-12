@@ -3,10 +3,16 @@ export interface ClickEvent {
   y: number;
   timestamp: number;
   label?: string;
-  type?: "click" | "type" | "navigate" | "scroll" | "screenshot" | "highlight" | "follow" | "hover";
+  type?: "click" | "type" | "navigate" | "scroll" | "screenshot" | "highlight" | "follow" | "hover" | "select";
   typingDuration?: number; // ms the typing takes (for zoom to stay during typing)
   causedNavigation?: boolean; // true if this click triggered a page redirect
   duration?: number; // ms to dwell/zoom for highlight events
+  // ── Select overlay fields ──
+  options?: string[]; // dropdown option labels (for DropdownOverlay)
+  selectedValue?: string; // which option was selected
+  selectDuration?: number; // ms the dropdown animation takes
+  // ── Bounding box for zoom panning ──
+  boundingBox?: { x: number; y: number; width: number; height: number }; // element bbox in recording coords
 }
 
 /**
@@ -19,6 +25,14 @@ export interface ActivitySegment {
   label: string;   // human-readable label for debugging
 }
 
+export interface TrimSegment {
+  originalStart: number;
+  originalEnd: number;
+  trimmedStart: number;
+  trimmedEnd: number;
+  type: "keep" | "gap";
+}
+
 export interface EventLog {
   events: ClickEvent[];
   duration: number;
@@ -28,7 +42,9 @@ export interface EventLog {
   };
   url: string;
   activitySegments?: ActivitySegment[]; // recorded activity windows for dead-time trimming
+  trimSegments?: TrimSegment[];
 }
+
 
 export interface ZoomKeyframe {
   frame: number;
@@ -48,6 +64,7 @@ export interface StepInstruction {
   description?: string; // semantic description like "Get Started button" — resolved by AI at runtime
   url?: string;
   value?: string;
+  text?: string; // alias for value, used by LLM for select/keyCombo actions
   pixels?: number;
   duration?: number;
   label?: string;

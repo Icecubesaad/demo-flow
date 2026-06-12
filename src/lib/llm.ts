@@ -3,6 +3,7 @@ import { z } from "zod";
 import { StepInstruction, StepAction } from "@/remotion/types";
 import { trackOpenAICall } from "@/lib/cost-tracker";
 import { SiteContext, siteContextPromptFragment } from "@/lib/site-analyzer";
+import { isOpenRouter, getPrimaryModel, getSecondaryModel } from "@/lib/model-config";
 
 // ─── Action alias map ──────────────────────────────────────────────
 // LLMs sometimes invent action names. This normalizes ANY reasonable
@@ -47,7 +48,7 @@ ABSOLUTE RULE — FOLLOW THE USER'S DESCRIPTION EXACTLY:
 - DO NOT add scroll steps unless the user explicitly says "scroll".
 - DO NOT add hover steps unless the user explicitly says "hover".
 - If the user describes 3 actions, output exactly 3 action steps (plus structural wait/screenshot steps).
-- NEVER add extra clicks, extra scrolls, or extra navigation beyond what the user described.
+- ALWAYS use a single "select" action for any dropdown menu, listbox, or choice selection (works for both native HTML select elements and custom dropdown components). DO NOT split option selection into separate click actions (e.g. click dropdown trigger, then click option).
 
 Step types:
 1. { "action": "navigate", "url": "https://..." } — always first
@@ -61,7 +62,7 @@ Step types:
 9. { "action": "highlight", "description": "AI response", "duration": 2000, "label": "Highlight response" } — zoom into an element WITHOUT clicking, for visual emphasis.
 10. { "action": "submit", "label": "Press Enter" } — press Enter on focused element. Use after "type" to submit forms.
 11. { "action": "hover", "description": "Pricing menu item", "duration": 1000, "label": "Hover over Pricing" } — move cursor over element to reveal hover-only menus.
-12. { "action": "select", "description": "Country dropdown", "text": "United States", "label": "Select United States" } — pick option from a <select> dropdown.
+12. { "action": "select", "description": "Country dropdown", "text": "United States", "label": "Select United States" } — pick option from a dropdown (works for both native <select> and custom dropdown components).
 13. { "action": "keyCombo", "text": "Control+K", "label": "Open command palette" } — keyboard shortcut.
 
 CRITICAL — "scroll" vs "scrollTo":
@@ -91,19 +92,6 @@ Example — "scroll down till New Arrivals, click first product":
   { "action": "screenshot", "label": "Product page" }
 ]`;
 
-// Fallback model — gpt-4.1-mini is cheap and reliable for structured output
-const FALLBACK_MODEL = "openai/gpt-4.1-mini";
-
-function isOpenRouter(): boolean {
-  return !process.env.OPENAI_API_KEY && !!process.env.OPENROUTER_API_KEY;
-}
-
-function getScriptModel(): string {
-  const envModel = process.env.DEMOFLOW_SCRIPT_MODEL;
-  if (envModel) return envModel;
-  const prefix = isOpenRouter() ? "openai/" : "";
-  return `${prefix}gpt-4.1`;
-}
 
 /**
  * Generate script using OpenAI (paid, higher quality).
@@ -129,7 +117,7 @@ async function generateScriptOpenAI(
       },
     } : {}),
   });
-  const model = getScriptModel();
+  const model = getPrimaryModel();
 
   // Wrap the system prompt to request JSON object (not array) at top level
   const wrappedSystemPrompt = SYSTEM_PROMPT + `\n\nIMPORTANT: Return a JSON OBJECT with a "steps" key containing the array, like: { "steps": [...] }`;
@@ -151,7 +139,7 @@ async function generateScriptOpenAI(
       ],
       response_format: { type: "json_object" },
       temperature: 0.3,
-      max_tokens: 4096,
+      max_completion_tokens: 2048,
     });
 
     // Track usage for cost telemetry
@@ -173,6 +161,7 @@ async function generateScriptOpenAI(
       description: z.string().optional(),
       selector: z.string().optional(),
       text: z.string().optional(),
+      value: z.string().optional(),
       pixels: z.number().optional(),
       duration: z.number().optional(),
       label: z.string().optional(),
@@ -224,7 +213,7 @@ async function generateScriptOpenRouter(
   const userPrompt = `Target URL: ${url}\n\nFlow description: ${description}${ctxFragment ? "\n\n" + ctxFragment : ""}${retryFragment}\n\nGenerate the browser automation script as a JSON array of steps.`;
 
   let lastModelError: Error | null = null;
-  const model = FALLBACK_MODEL;
+  const model = getSecondaryModel();
 
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
@@ -238,7 +227,7 @@ async function generateScriptOpenRouter(
           ],
           response_format: { type: "json_object" },
           temperature: 0.2,
-          max_tokens: 4096,
+          max_completion_tokens: 2048,
         },
         { timeout: 60000 }
       );
@@ -291,7 +280,7 @@ export async function generateScript(
     try {
       return await generateScriptOpenAI(url, description, siteContext, lastError);
     } catch {
-      console.warn(`[LLM] Primary provider failed, falling back to ${FALLBACK_MODEL}`);
+      console.warn(`[LLM] Primary provider failed, falling back to ${getSecondaryModel()}`);
     }
   }
   return generateScriptOpenRouter(url, description, siteContext, lastError);

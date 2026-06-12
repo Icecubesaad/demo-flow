@@ -93,9 +93,21 @@ export const ZoomTransform: React.FC<ZoomTransformProps> = ({
       // Find the last event before the current approaching target
       for (let i = clickEvents.length - 1; i >= 0; i--) {
         if (clickEvents[i].timestamp <= currentMs) {
-          const prevTargetX = mapX(clickEvents[i].x);
-          const prevTargetY = mapY(clickEvents[i].y);
-          const prevScale = clickEvents[i].type === "type" ? FORM_SCALE : (clickEvents[i].type === "highlight" ? CLICK_SCALE : CLICK_SCALE);
+          const lastEvt = clickEvents[i];
+          let prevTargetX = mapX(lastEvt.x);
+          let prevTargetY = mapY(lastEvt.y);
+
+          if (lastEvt.type === "type" && lastEvt.boundingBox) {
+            const bboxX = mapX(lastEvt.boundingBox.x);
+            const bboxWidth = mapX(lastEvt.boundingBox.width);
+            prevTargetX = bboxX + Math.min(bboxWidth - 40, Math.max(120, bboxWidth * 0.7));
+            prevTargetY = mapY(lastEvt.boundingBox.y) + mapY(lastEvt.boundingBox.height) / 2;
+          } else if (lastEvt.boundingBox) {
+            prevTargetX = mapX(lastEvt.boundingBox.x) + mapX(lastEvt.boundingBox.width) / 2;
+            prevTargetY = mapY(lastEvt.boundingBox.y) + mapY(lastEvt.boundingBox.height) / 2;
+          }
+
+          const prevScale = lastEvt.type === "type" ? FORM_SCALE : CLICK_SCALE;
           
           // Interpolate both position AND scale
           zoomCenterX = interpolate(cursor.approachProgress, [0, 1], [prevTargetX, cursor.targetX]);
@@ -128,15 +140,36 @@ export const ZoomTransform: React.FC<ZoomTransformProps> = ({
           if (currentMs < dwellEnd) {
             // Still typing or in post-typing dwell — stay zoomed
             scale = targetScale;
-            zoomCenterX = mapX(evt.x);
-            zoomCenterY = mapY(evt.y);
+            if (evt.boundingBox) {
+              const bboxX = mapX(evt.boundingBox.x);
+              const bboxWidth = mapX(evt.boundingBox.width);
+              const startX = bboxX + 40;
+              const endX = bboxX + Math.min(bboxWidth - 40, Math.max(120, bboxWidth * 0.7));
+
+              // Compute typing progress during typingDuration
+              const typingProgress = Math.min(1, Math.max(0, (currentMs - evt.timestamp) / evt.typingDuration));
+              const panProgress = Easing.out(Easing.quad)(typingProgress);
+
+              zoomCenterX = startX + (endX - startX) * panProgress;
+              zoomCenterY = mapY(evt.boundingBox.y) + mapY(evt.boundingBox.height) / 2;
+            } else {
+              zoomCenterX = mapX(evt.x);
+              zoomCenterY = mapY(evt.y);
+            }
           } else {
             // Dwell done — zoom out only if next target isn't close
             if (cursor.nextTargetIsClose) {
               // Next field is nearby — stay zoomed, don't zoom out
               scale = targetScale;
-              zoomCenterX = mapX(evt.x);
-              zoomCenterY = mapY(evt.y);
+              if (evt.boundingBox) {
+                const bboxX = mapX(evt.boundingBox.x);
+                const bboxWidth = mapX(evt.boundingBox.width);
+                zoomCenterX = bboxX + Math.min(bboxWidth - 40, Math.max(120, bboxWidth * 0.7));
+                zoomCenterY = mapY(evt.boundingBox.y) + mapY(evt.boundingBox.height) / 2;
+              } else {
+                zoomCenterX = mapX(evt.x);
+                zoomCenterY = mapY(evt.y);
+              }
             } else {
               const zoomOutEnd = dwellEnd + ZOOM_OUT_MS;
               const progress = interpolate(
@@ -146,8 +179,15 @@ export const ZoomTransform: React.FC<ZoomTransformProps> = ({
                 { extrapolateLeft: "clamp", extrapolateRight: "clamp", easing: Easing.out(Easing.cubic) }
               );
               scale = MIN_SCALE + (targetScale - MIN_SCALE) * progress;
-              zoomCenterX = mapX(evt.x);
-              zoomCenterY = mapY(evt.y);
+              if (evt.boundingBox) {
+                const bboxX = mapX(evt.boundingBox.x);
+                const bboxWidth = mapX(evt.boundingBox.width);
+                zoomCenterX = bboxX + Math.min(bboxWidth - 40, Math.max(120, bboxWidth * 0.7));
+                zoomCenterY = mapY(evt.boundingBox.y) + mapY(evt.boundingBox.height) / 2;
+              } else {
+                zoomCenterX = mapX(evt.x);
+                zoomCenterY = mapY(evt.y);
+              }
             }
           }
         } else {
@@ -156,15 +196,25 @@ export const ZoomTransform: React.FC<ZoomTransformProps> = ({
 
           if (currentMs < dwellEnd) {
             scale = targetScale;
-            zoomCenterX = mapX(evt.x);
-            zoomCenterY = mapY(evt.y);
+            if (evt.boundingBox) {
+              zoomCenterX = mapX(evt.boundingBox.x) + mapX(evt.boundingBox.width) / 2;
+              zoomCenterY = mapY(evt.boundingBox.y) + mapY(evt.boundingBox.height) / 2;
+            } else {
+              zoomCenterX = mapX(evt.x);
+              zoomCenterY = mapY(evt.y);
+            }
           } else {
             // Dwell done — zoom out only if next target isn't close
             if (cursor.nextTargetIsClose) {
               // Next field is nearby — stay zoomed, don't zoom out
               scale = targetScale;
-              zoomCenterX = mapX(evt.x);
-              zoomCenterY = mapY(evt.y);
+              if (evt.boundingBox) {
+                zoomCenterX = mapX(evt.boundingBox.x) + mapX(evt.boundingBox.width) / 2;
+                zoomCenterY = mapY(evt.boundingBox.y) + mapY(evt.boundingBox.height) / 2;
+              } else {
+                zoomCenterX = mapX(evt.x);
+                zoomCenterY = mapY(evt.y);
+              }
             } else {
               const zoomOutEnd = dwellEnd + ZOOM_OUT_MS;
               const progress = interpolate(
@@ -174,8 +224,13 @@ export const ZoomTransform: React.FC<ZoomTransformProps> = ({
                 { extrapolateLeft: "clamp", extrapolateRight: "clamp", easing: Easing.out(Easing.cubic) }
               );
               scale = MIN_SCALE + (targetScale - MIN_SCALE) * progress;
-              zoomCenterX = mapX(evt.x);
-              zoomCenterY = mapY(evt.y);
+              if (evt.boundingBox) {
+                zoomCenterX = mapX(evt.boundingBox.x) + mapX(evt.boundingBox.width) / 2;
+                zoomCenterY = mapY(evt.boundingBox.y) + mapY(evt.boundingBox.height) / 2;
+              } else {
+                zoomCenterX = mapX(evt.x);
+                zoomCenterY = mapY(evt.y);
+              }
             }
           }
         }
@@ -201,8 +256,18 @@ export const ZoomTransform: React.FC<ZoomTransformProps> = ({
       .sort((a, b) => b.timestamp - a.timestamp)[0];
     if (focus) {
       scale = focus.type === "type" ? FORM_SCALE : CLICK_SCALE;
-      zoomCenterX = mapX(focus.x);
-      zoomCenterY = mapY(focus.y);
+      if (focus.type === "type" && focus.boundingBox) {
+        const bboxX = mapX(focus.boundingBox.x);
+        const bboxWidth = mapX(focus.boundingBox.width);
+        zoomCenterX = bboxX + Math.min(bboxWidth - 40, Math.max(120, bboxWidth * 0.7));
+        zoomCenterY = mapY(focus.boundingBox.y) + mapY(focus.boundingBox.height) / 2;
+      } else if (focus.boundingBox) {
+        zoomCenterX = mapX(focus.boundingBox.x) + mapX(focus.boundingBox.width) / 2;
+        zoomCenterY = mapY(focus.boundingBox.y) + mapY(focus.boundingBox.height) / 2;
+      } else {
+        zoomCenterX = mapX(focus.x);
+        zoomCenterY = mapY(focus.y);
+      }
       const progress =
         (currentMs - currentActivity.startMs) /
         Math.max(1, currentActivity.endMs - currentActivity.startMs);
