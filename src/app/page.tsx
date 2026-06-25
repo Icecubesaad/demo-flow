@@ -225,15 +225,15 @@ function Features() {
       <div className="max-w-[1280px] mx-auto">
         <div className="grid lg:grid-cols-2 gap-12 lg:gap-20 items-end mb-16">
           <div>
-            <Eyebrow>What's inside</Eyebrow>
+            <Eyebrow>What&apos;s inside</Eyebrow>
             <h2 className="mt-4 text-display-xl">
-              Everything you'd ask<br />
+              Everything you&apos;d ask<br />
               <span style={{ color: "var(--primary)" }}>a film crew</span> for —<br />
               minus the crew.
             </h2>
           </div>
           <p className="text-body-lg text-[var(--body)] max-w-md lg:justify-self-end">
-            Six opinionated pieces, one quiet pipeline. Each feature lives in service of one outcome: a polished MP4 you'd actually post.
+            Six opinionated pieces, one quiet pipeline. Each feature lives in service of one outcome: a polished MP4 you&apos;d actually post.
           </p>
         </div>
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">

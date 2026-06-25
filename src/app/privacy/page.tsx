@@ -62,7 +62,7 @@ export default function PrivacyPage() {
       <LegalSection title="7. Cookies">
         <p>
           We use a single first-party session cookie for authentication and a privacy-respecting
-          analytics cookie. We don't use advertising trackers.
+          analytics cookie. We don&apos;t use advertising trackers.
         </p>
       </LegalSection>
 

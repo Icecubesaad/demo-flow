@@ -66,7 +66,7 @@ export function AuthShell({
             </p>
           </div>
           <blockquote className="text-body-md text-white/80 max-w-md border-l-2 border-white/30 pl-4">
-            "We replaced a $4k/mo agency with DemoFlow for our launch trailers."
+            &quot;We replaced a $4k/mo agency with DemoFlow for our launch trailers.&quot;
             <footer className="mt-3 text-caption-md text-white/60">— Aiyana K., founder of Heron AI</footer>
           </blockquote>
         </div>

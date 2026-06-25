@@ -9,7 +9,7 @@ import { computeCursorState } from "../lib/cursorPath";
 
 interface ZoomTransformProps {
   events: ClickEvent[];
-  durationMs: number;
+  durationMs?: number;
   viewportWidth: number;
   viewportHeight: number;
   recordingWidth: number;
@@ -27,8 +27,7 @@ const ZOOM_DWELL_MS = 1200;    // Hold zoom after click/type for 1.2s pause
 
 export const ZoomTransform: React.FC<ZoomTransformProps> = ({
   events,
-  durationMs,
-  viewportWidth,
+    viewportWidth,
   viewportHeight,
   recordingWidth,
   recordingHeight,
@@ -50,6 +49,25 @@ export const ZoomTransform: React.FC<ZoomTransformProps> = ({
   let scale = MIN_SCALE;
   let zoomCenterX = viewportWidth / 2;
   let zoomCenterY = viewportHeight / 2;
+
+  // Helper: Calculate dynamic target zoom scale to fit the bounding box
+  const getTargetZoom = (isType: boolean, boundingBox: { x: number; y: number; width: number; height: number } | undefined) => {
+    if (!boundingBox) {
+      return isType ? FORM_SCALE : CLICK_SCALE;
+    }
+    const bboxWidth = boundingBox.width;
+    const bboxHeight = boundingBox.height;
+
+    // Zoom to fit the bounding box with 100px horizontal and 60px vertical margins
+    const fitWidthScale = (viewportWidth - 100) / bboxWidth;
+    const fitHeightScale = (viewportHeight - 60) / bboxHeight;
+    let targetScale = Math.min(fitWidthScale, fitHeightScale);
+
+    // Clamp: min 1.0 (always zoom in if possible, but allow fitting big forms), max FORM_SCALE (2.5) for typing, CLICK_SCALE (1.8) for others
+    const maxAllowedScale = isType ? FORM_SCALE : CLICK_SCALE;
+    targetScale = Math.max(1.0, Math.min(maxAllowedScale, targetScale));
+    return targetScale;
+  };
 
   // ── Page transition zoom (click that caused navigation) ──
   const clickEvents = events.filter(e => e.type === "click" || e.type === "type" || e.type === "highlight");
@@ -83,7 +101,7 @@ export const ZoomTransform: React.FC<ZoomTransformProps> = ({
 
   if (cursor.approaching && !(lastEvent?.causedNavigation && currentMs - lastEvent.timestamp < 1200)) {
     // ── Cursor is moving toward a target ──
-    const targetScale = cursor.isTypeTarget ? FORM_SCALE : CLICK_SCALE;
+    const targetScale = getTargetZoom(cursor.isTypeTarget, cursor.targetBoundingBox);
 
     if (cursor.movedFromCloseTarget) {
       // Moving from a nearby target (e.g. email → password field)
@@ -97,17 +115,18 @@ export const ZoomTransform: React.FC<ZoomTransformProps> = ({
           let prevTargetX = mapX(lastEvt.x);
           let prevTargetY = mapY(lastEvt.y);
 
-          if (lastEvt.type === "type" && lastEvt.boundingBox) {
-            const bboxX = mapX(lastEvt.boundingBox.x);
-            const bboxWidth = mapX(lastEvt.boundingBox.width);
-            prevTargetX = bboxX + Math.min(bboxWidth - 40, Math.max(120, bboxWidth * 0.7));
-            prevTargetY = mapY(lastEvt.boundingBox.y) + mapY(lastEvt.boundingBox.height) / 2;
-          } else if (lastEvt.boundingBox) {
+          if (lastEvt.boundingBox) {
             prevTargetX = mapX(lastEvt.boundingBox.x) + mapX(lastEvt.boundingBox.width) / 2;
             prevTargetY = mapY(lastEvt.boundingBox.y) + mapY(lastEvt.boundingBox.height) / 2;
           }
 
-          const prevScale = lastEvt.type === "type" ? FORM_SCALE : CLICK_SCALE;
+          const lastMappedBBox = lastEvt.boundingBox ? {
+            x: mapX(lastEvt.boundingBox.x),
+            y: mapY(lastEvt.boundingBox.y),
+            width: mapX(lastEvt.boundingBox.width),
+            height: mapY(lastEvt.boundingBox.height),
+          } : undefined;
+          const prevScale = getTargetZoom(lastEvt.type === "type", lastMappedBBox);
           
           // Interpolate both position AND scale
           zoomCenterX = interpolate(cursor.approachProgress, [0, 1], [prevTargetX, cursor.targetX]);
@@ -129,28 +148,26 @@ export const ZoomTransform: React.FC<ZoomTransformProps> = ({
     for (let i = clickEvents.length - 1; i >= 0; i--) {
       const evt = clickEvents[i];
       if (evt.timestamp <= currentMs) {
-        const targetScale = evt.type === "type" ? FORM_SCALE : CLICK_SCALE;
+        const mappedBBox = evt.boundingBox ? {
+          x: mapX(evt.boundingBox.x),
+          y: mapY(evt.boundingBox.y),
+          width: mapX(evt.boundingBox.width),
+          height: mapY(evt.boundingBox.height),
+        } : undefined;
+        const targetScale = getTargetZoom(evt.type === "type", mappedBBox);
         const dwellMs = evt.type === "highlight" && evt.duration ? evt.duration : ZOOM_DWELL_MS;
 
         if (evt.type === "type" && evt.typingDuration) {
           // ── Typing event: stay zoomed during entire typing duration ──
-          const typingEnd = evt.timestamp + evt.typingDuration;
-          const dwellEnd = typingEnd + ZOOM_DWELL_MS; // 1s pause after typing
+          const typingStartMs = evt.timestamp + 350; // Typing starts ~350ms after focus click settles
+          const typingEnd = typingStartMs + evt.typingDuration;
+          const dwellEnd = typingEnd + ZOOM_DWELL_MS; // 1.2s pause after typing
 
           if (currentMs < dwellEnd) {
             // Still typing or in post-typing dwell — stay zoomed
             scale = targetScale;
             if (evt.boundingBox) {
-              const bboxX = mapX(evt.boundingBox.x);
-              const bboxWidth = mapX(evt.boundingBox.width);
-              const startX = bboxX + 40;
-              const endX = bboxX + Math.min(bboxWidth - 40, Math.max(120, bboxWidth * 0.7));
-
-              // Compute typing progress during typingDuration
-              const typingProgress = Math.min(1, Math.max(0, (currentMs - evt.timestamp) / evt.typingDuration));
-              const panProgress = Easing.out(Easing.quad)(typingProgress);
-
-              zoomCenterX = startX + (endX - startX) * panProgress;
+              zoomCenterX = mapX(evt.boundingBox.x) + mapX(evt.boundingBox.width) / 2;
               zoomCenterY = mapY(evt.boundingBox.y) + mapY(evt.boundingBox.height) / 2;
             } else {
               zoomCenterX = mapX(evt.x);
@@ -162,9 +179,7 @@ export const ZoomTransform: React.FC<ZoomTransformProps> = ({
               // Next field is nearby — stay zoomed, don't zoom out
               scale = targetScale;
               if (evt.boundingBox) {
-                const bboxX = mapX(evt.boundingBox.x);
-                const bboxWidth = mapX(evt.boundingBox.width);
-                zoomCenterX = bboxX + Math.min(bboxWidth - 40, Math.max(120, bboxWidth * 0.7));
+                zoomCenterX = mapX(evt.boundingBox.x) + mapX(evt.boundingBox.width) / 2;
                 zoomCenterY = mapY(evt.boundingBox.y) + mapY(evt.boundingBox.height) / 2;
               } else {
                 zoomCenterX = mapX(evt.x);
@@ -180,9 +195,7 @@ export const ZoomTransform: React.FC<ZoomTransformProps> = ({
               );
               scale = MIN_SCALE + (targetScale - MIN_SCALE) * progress;
               if (evt.boundingBox) {
-                const bboxX = mapX(evt.boundingBox.x);
-                const bboxWidth = mapX(evt.boundingBox.width);
-                zoomCenterX = bboxX + Math.min(bboxWidth - 40, Math.max(120, bboxWidth * 0.7));
+                zoomCenterX = mapX(evt.boundingBox.x) + mapX(evt.boundingBox.width) / 2;
                 zoomCenterY = mapY(evt.boundingBox.y) + mapY(evt.boundingBox.height) / 2;
               } else {
                 zoomCenterX = mapX(evt.x);
@@ -255,11 +268,15 @@ export const ZoomTransform: React.FC<ZoomTransformProps> = ({
       )
       .sort((a, b) => b.timestamp - a.timestamp)[0];
     if (focus) {
-      scale = focus.type === "type" ? FORM_SCALE : CLICK_SCALE;
+      const focusMappedBBox = focus.boundingBox ? {
+        x: mapX(focus.boundingBox.x),
+        y: mapY(focus.boundingBox.y),
+        width: mapX(focus.boundingBox.width),
+        height: mapY(focus.boundingBox.height),
+      } : undefined;
+      scale = getTargetZoom(focus.type === "type", focusMappedBBox);
       if (focus.type === "type" && focus.boundingBox) {
-        const bboxX = mapX(focus.boundingBox.x);
-        const bboxWidth = mapX(focus.boundingBox.width);
-        zoomCenterX = bboxX + Math.min(bboxWidth - 40, Math.max(120, bboxWidth * 0.7));
+        zoomCenterX = mapX(focus.boundingBox.x) + mapX(focus.boundingBox.width) / 2;
         zoomCenterY = mapY(focus.boundingBox.y) + mapY(focus.boundingBox.height) / 2;
       } else if (focus.boundingBox) {
         zoomCenterX = mapX(focus.boundingBox.x) + mapX(focus.boundingBox.width) / 2;

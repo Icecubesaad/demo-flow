@@ -22,7 +22,7 @@ export default function Error({
         Something went wrong.
       </h1>
       <p className="text-body-lg text-[var(--charcoal)] max-w-md mb-8">
-        An unexpected error occurred. We've logged it and will investigate.
+        An unexpected error occurred. We&apos;ve logged it and will investigate.
       </p>
       <div className="flex flex-wrap gap-3 justify-center">
         <button

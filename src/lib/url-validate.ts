@@ -59,7 +59,7 @@ export async function validateAndResolveUrl(
   }
 
   // Resolve DNS
-  let ips: string[] = [];
+  const ips: string[] = [];
   try {
     const v4 = await dns.promises.resolve4(host);
     ips.push(...v4);

@@ -30,7 +30,6 @@ const SAMPLES = Number(process.env.DEMOFLOW_MOTION_BLUR_SAMPLES ?? "4");
  */
 export const BlurredCursorLayer: React.FC<BlurredCursorLayerProps> = ({
   events,
-  durationMs,
   viewportWidth,
   viewportHeight,
   recordingWidth,
@@ -73,6 +72,7 @@ export const BlurredCursorLayer: React.FC<BlurredCursorLayerProps> = ({
       {states.map((state, idx) => {
         if (!state.visible) return null;
         return (
+          // eslint-disable-next-line @next/next/no-img-element
           <img
             key={idx}
             src={CURSOR_SVG}

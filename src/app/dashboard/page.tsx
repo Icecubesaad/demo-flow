@@ -199,7 +199,7 @@ export default function Dashboard() {
             <p className="text-body-md text-[var(--charcoal)] max-w-md mx-auto mb-7">
               {query || filter !== "all"
                 ? "Try clearing the search or switching filters."
-                : "Paste a URL, describe the flow, and we'll have your first cinematic demo ready in 2–5 minutes."}
+                : "Paste a URL, describe the flow, and we&apos;ll have your first cinematic demo ready in 2–5 minutes."}
             </p>
             <button
               onClick={() => router.push("/dashboard/new")}

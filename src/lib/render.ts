@@ -99,6 +99,19 @@ export async function renderCinematicVideo(
   console.log(`[Render] Bundling Remotion project...`);
   const bundleLocation = await getBundle();
 
+  // Copy assets to bundle public folders since the bundle is cached and won't automatically see new files in the root public dir
+  const bundleJobDir = path.join(bundleLocation, "jobs", jobId);
+  const bundlePublicJobDir = path.join(bundleLocation, "public", "jobs", jobId);
+  for (const dir of [bundleJobDir, bundlePublicJobDir]) {
+    fs.mkdirSync(dir, { recursive: true });
+    try {
+      fs.copyFileSync(publicVideoPath, path.join(dir, "recording.mp4"));
+      fs.copyFileSync(publicEventsPath, path.join(dir, "events.json"));
+    } catch (copyErr) {
+      console.warn(`[Render] Warning: failed to copy asset to ${dir}:`, copyErr);
+    }
+  }
+
   // Select the composition
   const composition = await selectComposition({
     serveUrl: bundleLocation,

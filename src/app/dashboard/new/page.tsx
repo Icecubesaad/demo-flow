@@ -101,7 +101,7 @@ export default function NewVideoPage() {
             Describe it. <span style={{ color: "var(--primary)" }}>We direct it.</span>
           </h1>
           <p className="mt-3 text-body-lg text-[var(--charcoal)] max-w-xl">
-            Paste a URL and describe the flow in plain English. We'll script the navigation, render in
+            Paste a URL and describe the flow in plain English. We&apos;ll script the navigation, render in
             cinematic 4K, and email you the MP4.
           </p>
         </div>
@@ -110,7 +110,7 @@ export default function NewVideoPage() {
           <div className="mb-8 p-5 rounded-2xl flex items-start gap-3 bg-red-50 border border-red-200">
             <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5 text-[var(--error)]" />
             <div className="flex-1">
-              <p className="text-body-sm-strong text-[var(--error)]">You've reached your video quota.</p>
+              <p className="text-body-sm-strong text-[var(--error)]">You&apos;ve reached your video quota.</p>
               <p className="text-body-sm text-[var(--charcoal)]">Upgrade to Pro to keep generating.</p>
             </div>
             <button onClick={() => router.push("/pricing")} className="h-9 px-4 rounded-full bg-[var(--primary)] text-white text-button-sm font-semibold hover:bg-[var(--primary-deep)]">Upgrade</button>
@@ -136,7 +136,7 @@ export default function NewVideoPage() {
 
             <Field
               label="Describe the flow"
-              hint="Plain English — like you'd explain it to a teammate."
+              hint="Plain English — like you&apos;d explain it to a teammate."
               icon={<Wand2 className="w-4 h-4" />}
             >
               <Textarea
@@ -313,7 +313,7 @@ export default function NewVideoPage() {
               </div>
               <h2 className="font-display text-[28px] font-bold mb-2">Out of free videos</h2>
               <p className="text-body-md text-[var(--charcoal)] mb-6">
-                You've used all your Hobby renders. Upgrade to Pro for 10/month, 4K, no watermark.
+                You&apos;ve used all your Hobby renders. Upgrade to Pro for 10/month, 4K, no watermark.
               </p>
               <div className="flex flex-col gap-2">
                 <a href="/pricing" className="block w-full h-12 leading-[3rem] rounded-full bg-[var(--primary)] text-white font-semibold text-button-md hover:bg-[var(--primary-deep)] transition-colors">
