@@ -180,9 +180,17 @@ async function runPipeline(input: RunJobInput): Promise<void> {
   const storagePath = renderedPath;
   console.log(`[Pipeline ${jobId}] Final video path: ${storagePath}`);
 
-  // Cleanup local recording
-  try { fs.unlinkSync(result.videoPath); } catch { }
-  try { fs.unlinkSync(result.eventsPath); } catch { }
+  // Cleanup local recording artifacts to prevent disk bloat
+  try { 
+    fs.rmSync(path.join(process.cwd(), "videos", jobId), { recursive: true, force: true });
+  } catch (err) {
+    console.warn(`[Pipeline ${jobId}] Failed to cleanup videos dir:`, err);
+  }
+  try { 
+    fs.rmSync(path.join(process.cwd(), "public", "jobs", jobId), { recursive: true, force: true });
+  } catch (err) {
+    console.warn(`[Pipeline ${jobId}] Failed to cleanup public jobs dir:`, err);
+  }
 
   // Step 5: Complete
   updateJob(jobId, {

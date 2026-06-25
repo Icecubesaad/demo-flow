@@ -21,7 +21,7 @@ export async function checkRecordingQuality(
   if (durationSec < 3) {
     return { pass: false, reason: "too short" };
   }
-  if (durationSec > 180) {
+  if (durationSec > 600) {
     return { pass: false, reason: "too long" };
   }
 
