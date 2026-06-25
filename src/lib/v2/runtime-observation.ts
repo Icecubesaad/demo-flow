@@ -5,12 +5,14 @@ import {
   A11yNode, 
   ScrollState, 
   PageState, 
-  ActionRecord 
+  ActionRecord,
+  DemoStep
 } from "./types";
+import { injectSomOverlay, removeSomOverlay } from "./som-overlay";
 
 export interface ObservationContext {
   recentActions?: ActionRecord[];
-  activeDemoStepId?: string;
+  activeDemoStep: DemoStep;
   /** Set true to capture a page screenshot. Default false to save time. */
   includeScreenshot?: boolean;
 }
@@ -26,22 +28,8 @@ export async function observeRuntimePage(
 ): Promise<RuntimeObservation> {
   const currentUrl = page.url();
 
-  // 1. Capture visual screenshot only when explicitly requested
-  let screenshotBase64 = "";
-  if (context?.includeScreenshot) {
-    try {
-      const screenshotBuffer = await page.screenshot({
-        type: "jpeg",
-        quality: 60
-      });
-      screenshotBase64 = screenshotBuffer.toString("base64");
-    } catch (err) {
-      console.warn("[Observation V2] Failed to take page screenshot:", err instanceof Error ? err.message : err);
-    }
-  }
-
-  // 2. Consolidate accessibility tree, scroll state, interactive elements and states in a single string evaluation
-  let domMetrics: any = null;
+  // 1. Consolidate accessibility tree, scroll state, interactive elements and states in a single string evaluation
+  let domMetrics: Record<string, unknown> | null = null;
   try {
     domMetrics = await page.evaluate(`(() => {
       // Helper: get absolute XPath
@@ -185,10 +173,12 @@ export async function observeRuntimePage(
       );
 
       // Detect active spinner/loading indicators
+      // IMPORTANT: Do NOT use [class*="loader"] or [class*="spinner"] — these substring-match
+      // Next.js image optimization classes that are permanently visible on the page.
       const isLoading = 
         document.readyState !== "complete" ||
         !!document.querySelector(
-          '[class*="spinner"], [class*="loader"], [id*="spinner"], [id*="loader"], .loading, [aria-busy="true"]'
+          '.spinner, .loader, [aria-busy="true"], .loading, [role="progressbar"], [data-loading="true"]'
         );
 
       // Build accessibility tree nodes directly
@@ -210,11 +200,35 @@ export async function observeRuntimePage(
         });
       });
 
+      const domGeometry = {
+        windowWidth: window.innerWidth,
+        windowHeight: window.innerHeight,
+        documentWidth: document.documentElement.scrollWidth,
+        documentHeight: document.documentElement.scrollHeight
+      };
+
+      let hasCrossOriginsIframes = false;
+      try {
+        if (window.frames.length > 0) {
+           for (let i = 0; i < window.frames.length; i++) {
+             try {
+                // Accessing cross origin iframe will throw
+                const doc = window.frames[i].document;
+             } catch (e) {
+                hasCrossOriginsIframes = true;
+                break;
+             }
+           }
+        }
+      } catch (e) {}
+
       return {
+        domGeometry,
+        hasCrossOriginsIframes,
         scrollState,
-        interactiveElements: interactiveElements.slice(0, 40), // Capped at 40
-        visibleText: visibleText.slice(0, 60), // Capped at 60
-        a11ySummary: a11ySummary.slice(0, 40), // Capped at 40
+        interactiveElements: interactiveElements.slice(0, 100), // Capped at 100
+        visibleText: visibleText.slice(0, 100), // Capped at 100
+        a11ySummary: a11ySummary.slice(0, 100), // Capped at 100
         hasModal,
         isLoading
       };
@@ -224,7 +238,7 @@ export async function observeRuntimePage(
   }
 
   // Define fallback states if DOM evaluation fails
-  const scrollState: ScrollState = domMetrics?.scrollState || {
+  const scrollState: ScrollState = (domMetrics?.scrollState as ScrollState) || {
     x: 0,
     y: 0,
     scrollHeight: 0,
@@ -233,26 +247,50 @@ export async function observeRuntimePage(
     clientWidth: 0
   };
 
-  const interactiveElements: InteractiveNode[] = domMetrics?.interactiveElements || [];
-  const visibleText: string[] = domMetrics?.visibleText || [];
-  const a11ySummary: A11yNode[] = domMetrics?.a11ySummary || [];
+  const interactiveElements: InteractiveNode[] = (domMetrics?.interactiveElements as InteractiveNode[]) || [];
+  const visibleText: string[] = (domMetrics?.visibleText as string[]) || [];
+  const a11ySummary: A11yNode[] = (domMetrics?.a11ySummary as A11yNode[]) || [];
+
+  // 2. Capture visual screenshot with Set-of-Mark overlays if explicitly requested
+  let screenshotBuffer: Buffer | undefined;
+  if (context?.includeScreenshot) {
+    try {
+      if (interactiveElements.length > 0) {
+        await injectSomOverlay(page, interactiveElements);
+      }
+      
+      screenshotBuffer = await page.screenshot({
+        type: "jpeg",
+        quality: 60
+      });
+      
+      if (interactiveElements.length > 0) {
+        await removeSomOverlay(page);
+      }
+    } catch (err) {
+      console.warn("[Observation V2] Failed to take page screenshot:", err instanceof Error ? err.message : err);
+      try { await removeSomOverlay(page); } catch {} // fallback cleanup
+    }
+  }
   
   const pageState: PageState = {
-    isLoading: domMetrics?.isLoading || false,
+    isLoading: (domMetrics?.isLoading as boolean) || false,
     isStreaming: false, // will be evaluated by decision sensors later
-    hasModal: domMetrics?.hasModal || false,
-    routeChanging: false
+    hasModal: (domMetrics?.hasModal as boolean) || false,
+    routeChanging: false,
+    hasCrossOriginsIframes: (domMetrics?.hasCrossOriginsIframes as boolean) || false
   };
 
   return {
     url: currentUrl,
-    screenshotBase64,
+    screenshot: screenshotBuffer,
     interactiveElements,
     visibleText,
     a11ySummary,
+    domGeometry: domMetrics?.domGeometry as { windowWidth: number; windowHeight: number; documentWidth: number; documentHeight: number } | undefined,
     scrollState,
     pageState,
     recentActions: context?.recentActions || [],
-    activeDemoStepId: context?.activeDemoStepId
+    activeDemoStep: context?.activeDemoStep || { id: "unknown", intent: "Unknown step", visualGoal: "Unknown goal" }
   };
 }

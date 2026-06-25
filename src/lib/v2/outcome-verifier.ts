@@ -97,6 +97,7 @@ export async function verifyActionOutcome(
           page,
           decision,
           previousObservation,
+          activeDemoStep,
           startTime,
           timeoutMs,
         );
@@ -318,53 +319,20 @@ async function verifyClick(
     }
   }
 
-  // ── Before/After evidence comparison ──
-  await page.waitForTimeout(200);
-  const afterObs = await observeRuntimePage(page, { includeScreenshot: false });
-
-  const beforeTextSet = new Set(previousObservation.visibleText);
-  const newTexts = afterObs.visibleText.filter((t) => !beforeTextSet.has(t));
-  if (newTexts.length > 2) {
-    return {
-      success: true,
-      reason: `Visible text changed: ${newTexts.length} new text segments appeared`,
-      nextRecommendation: "continue",
-      stepProgress: "stay",
-    };
-  }
-
-  const beforeIds = new Set(
-    previousObservation.interactiveElements.map((e) => e.id),
-  );
-  const newElements = afterObs.interactiveElements.filter(
-    (e) => !beforeIds.has(e.id),
-  );
-  if (newElements.length > 2) {
-    return {
-      success: true,
-      reason: `Interactive element set changed: ${newElements.length} new elements appeared`,
-      nextRecommendation: "continue",
-      stepProgress: "stay",
-    };
-  }
+  // ── Removed Blind Text-Diff Comparison ──
+  // The V2 loop uses the Vision model on the next iteration to organically verify progress.
+  // We no longer fail actions simply because raw DOM text didn't change enough.
+  
+  await page.waitForTimeout(500); // Give the page a moment to settle
 
   const afterTargetSnapshot = decision.target?.id
     ? await captureTargetVerificationSnapshot(page, decision.target.id)
     : undefined;
+  
   const targetSignals = collectTargetClickSignals(
     preActionTargetSnapshot,
     afterTargetSnapshot,
   );
-  if (
-    preActionTargetSnapshot?.exists &&
-    afterTargetSnapshot &&
-    !afterTargetSnapshot.exists &&
-    (newTexts.length > 0 || newElements.length > 0)
-  ) {
-    targetSignals.push(
-      "Target disappeared after click during a page transition",
-    );
-  }
 
   if (targetSignals.length > 0) {
     const signalSummary = targetSignals[0];
@@ -378,28 +346,12 @@ async function verifyClick(
     };
   }
 
-  if (
-    expectedLower.includes("appear") ||
-    expectedLower.includes("open") ||
-    expectedLower.includes("show") ||
-    expectedLower.includes("display") ||
-    expectedLower.includes("navigate")
-  ) {
-    return {
-      success: false,
-      reason:
-        "No observable change after click. Expected visible outcome was not detected.",
-      nextRecommendation: "retry",
-      stepProgress: "stay",
-    };
-  }
-
-  const nextRecommendation = decision.confidence >= 0.5 ? "retry" : "replan";
+  // Permissive Fallback: Trust the click dispatched successfully. 
+  // If the visual state hasn't changed enough, the Decision Engine will see that on the next loop.
   return {
-    success: false,
-    reason:
-      "Click appears to have been a no-op. No visible change or target-state change was detected.",
-    nextRecommendation,
+    success: true,
+    reason: "Click action dispatched. Deferring visual outcome verification to the next Decision Engine loop.",
+    nextRecommendation: "continue",
     stepProgress: "stay",
   };
 }
@@ -765,6 +717,7 @@ async function verifyPressKey(
   page: Page,
   decision: RuntimeDecision,
   previousObservation: RuntimeObservation,
+  activeDemoStep: DemoStep | undefined,
   startTime: number,
   timeoutMs: number,
 ): Promise<VerificationResult> {
@@ -788,24 +741,11 @@ async function verifyPressKey(
       await page.waitForTimeout(100);
     }
 
-    const afterObs = await observeRuntimePage(page, {
-      includeScreenshot: false,
-    });
-    const beforeTextSet = new Set(previousObservation.visibleText);
-    const newTexts = afterObs.visibleText.filter((t) => !beforeTextSet.has(t));
-    if (newTexts.length > 2) {
-      return {
-        success: true,
-        reason: `Key press produced ${newTexts.length} new visible text segments`,
-        nextRecommendation: "continue",
-        stepProgress: "stay",
-      };
-    }
-
+    await page.waitForTimeout(500);
     return {
-      success: false,
-      reason: "Key press did not produce expected navigation or content change",
-      nextRecommendation: "retry",
+      success: true,
+      reason: "Key press action dispatched. Deferring visual outcome verification to the next Decision Engine loop.",
+      nextRecommendation: "continue",
       stepProgress: "stay",
     };
   }

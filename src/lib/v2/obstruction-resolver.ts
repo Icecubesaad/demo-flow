@@ -50,7 +50,7 @@ export async function detectObstruction(page: Page): Promise<ObstructionReport> 
 
         for (const btn of buttons) {
           const btnText = (btn.textContent || "").toLowerCase().trim();
-          if (/(accept|agree|allow|got it|understand|consent|close|dismiss)/i.test(btnText)) {
+          if (/\b(accept|agree|allow|got it|understand|consent|close|dismiss)\b/i.test(btnText)) {
             btn.setAttribute("data-v2-dismiss", "true");
             return {
               hasObstruction: true,
@@ -149,7 +149,7 @@ export async function dismissObstruction(page: Page, report: ObstructionReport):
       const loc = page.locator(report.dismissSelector).first();
       const count = await loc.count();
       if (count > 0) {
-        await loc.click({ timeout: 2000 });
+        await loc.click({ timeout: 2000, force: true });
         await page.waitForTimeout(500);
       }
     }
@@ -175,7 +175,7 @@ export async function dismissObstruction(page: Page, report: ObstructionReport):
     for (const sel of commonCloseTriggers) {
       const count = await page.locator(sel).count();
       if (count > 0) {
-        await page.locator(sel).first().click({ timeout: 1000 });
+        await page.locator(sel).first().click({ timeout: 1000, force: true });
         await page.waitForTimeout(500);
         const recheck2 = await detectObstruction(page);
         if (!recheck2.hasObstruction) {

@@ -321,29 +321,6 @@ function getFallbackScript(url: string, description: string): StepInstruction[] 
   return steps;
 }
 
-function parseSteps(content: string): StepInstruction[] {
-  let jsonStr = content.trim();
-
-  // Strip markdown code fences if present
-  const fenceMatch = jsonStr.match(/```(?:json)?\s*([\s\S]*?)```/);
-  if (fenceMatch) {
-    jsonStr = fenceMatch[1].trim();
-  }
-
-  try {
-    const parsed = JSON.parse(jsonStr);
-    if (!Array.isArray(parsed)) throw new Error("Expected array");
-    return parsed.map(validateStep).filter(Boolean) as StepInstruction[];
-  } catch {
-    // Try to find array in text
-    const arrayMatch = jsonStr.match(/\[[\s\S]*\]/);
-    if (arrayMatch) {
-      const parsed = JSON.parse(arrayMatch[0]);
-      return parsed.map(validateStep).filter(Boolean) as StepInstruction[];
-    }
-    throw new Error("Could not parse LLM output as JSON array");
-  }
-}
 
 /**
  * Validate and normalize a step from LLM output.

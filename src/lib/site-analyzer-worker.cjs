@@ -7,6 +7,7 @@
  * Outputs: single line of JSON to stdout
  */
 
+// eslint-disable-next-line @typescript-eslint/no-require-imports
 const { chromium } = require("playwright");
 
 const url = process.argv[2];

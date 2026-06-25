@@ -3,7 +3,16 @@ import { BrowserContext } from "playwright";
 export interface SavedSession {
   sessionId: string;
   userId: string;
-  cookies: any[];
+  cookies: Array<{
+    name: string;
+    value: string;
+    domain: string;
+    path: string;
+    expires: number;
+    httpOnly: boolean;
+    secure: boolean;
+    sameSite: "Strict" | "Lax" | "None";
+  }>;
   localStorage: Array<{ key: string; value: string }>;
   sessionStorage: Array<{ key: string; value: string }>;
   updatedAt: number;

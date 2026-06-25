@@ -793,8 +793,9 @@ async function scoutPass(
         }
 
         case "keyCombo": {
-          console.log(`[Scout] Step ${i + 1}/${steps.length}: keyCombo → ${step.value}`);
-          await page.keyboard.press(step.value!);
+          const key = step.value || step.text;
+          console.log(`[Scout] Step ${i + 1}/${steps.length}: keyCombo → ${key}`);
+          await page.keyboard.press(key!);
           await page.waitForTimeout(500);
           break;
         }
@@ -971,7 +972,7 @@ async function recordingPass(
             // Mark this event as causing navigation (used by cursor path for zoom decisions)
             const navRetimed = retimedWaypoints[retimedWaypoints.length - 1];
             if (navRetimed) {
-              (navRetimed as any).causedNavigation = true;
+              (navRetimed as CursorWaypoint & { causedNavigation?: boolean }).causedNavigation = true;
             }
             try {
               await page.waitForLoadState("networkidle", { timeout: 10000 });
@@ -1351,8 +1352,8 @@ async function recordingPass(
 
           } else {
             // Standard visible native select path
-            let selectX = scoutWp.x;
-            let selectY = scoutWp.y;
+            const selectX = scoutWp.x;
+            const selectY = scoutWp.y;
             consumeWaypoint();
             const lastRetimed = retimedWaypoints[retimedWaypoints.length - 1];
             if (lastRetimed) {
@@ -1382,8 +1383,9 @@ async function recordingPass(
         }
 
         case "keyCombo": {
-          console.log(`[Recording] Step keyCombo: ${step.value}`);
-          await page.keyboard.press(step.value!);
+          const key = step.value || step.text;
+          console.log(`[Recording] Step keyCombo: ${key}`);
+          await page.keyboard.press(key!);
           await page.waitForTimeout(500);
           break;
         }
@@ -1483,7 +1485,7 @@ export async function executeFlow(
     label: wp.label,
     type: wp.type,
     typingDuration: wp.typingDuration,
-    causedNavigation: (wp as any).causedNavigation || undefined,
+    causedNavigation: (wp as CursorWaypoint & { causedNavigation?: boolean }).causedNavigation || undefined,
     duration: wp.duration,
     value: wp.value,
     options: wp.options,

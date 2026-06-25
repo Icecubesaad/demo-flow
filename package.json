@@ -17,6 +17,8 @@
     "@aws-sdk/client-s3": "^3.1045.0",
     "@aws-sdk/s3-request-presigner": "^3.1045.0",
     "@base-ui/react": "^1.4.0",
+    "@radix-ui/react-label": "^2.1.9",
+    "@radix-ui/react-slot": "^1.2.5",
     "@remotion/bundler": "^4.0.448",
     "@remotion/cli": "^4.0.448",
     "@remotion/player": "^4.0.448",

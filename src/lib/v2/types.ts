@@ -59,6 +59,7 @@ export interface PageState {
   isStreaming: boolean;
   hasModal: boolean;
   routeChanging: boolean;
+  hasCrossOriginsIframes?: boolean;
 }
 
 export interface ScrollState {
@@ -80,14 +81,20 @@ export interface ActionRecord {
 
 export interface RuntimeObservation {
   url: string;
-  screenshotBase64?: string;
+  screenshot?: Buffer;
   interactiveElements: InteractiveNode[];
   visibleText: string[];
   a11ySummary: A11yNode[];
+  domGeometry?: {
+    windowWidth: number;
+    windowHeight: number;
+    documentWidth: number;
+    documentHeight: number;
+  };
   scrollState: ScrollState;
   pageState: PageState;
   recentActions: ActionRecord[];
-  activeDemoStepId?: string;
+  activeDemoStep: DemoStep;
 }
 
 export interface TargetDescriptor {
@@ -112,6 +119,7 @@ export interface RuntimeDecision {
     | "wait"
     | "goBack"
     | "replan"
+    | "recover"
     | "finish"
     | "fail";
   target?: TargetDescriptor;
@@ -131,14 +139,14 @@ export interface VerificationResult {
 }
 
 export interface DemoEvent {
-  type: "click" | "type" | "scroll" | "wait" | "navigation" | "highlight" | "finish" | "failure";
+  type: "click" | "type" | "scroll" | "wait" | "navigation" | "highlight" | "recovery" | "finish" | "failure";
   timestampMs: number;
   durationMs?: number;
   label: string;
   target?: {
     role?: string;
     text?: string;
-    boundingBox?: BoundingBox;
+    bbox?: BoundingBox;
     confidence: number;
   };
   demoStepId?: string;

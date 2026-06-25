@@ -93,7 +93,7 @@ export default function PricingPage() {
             <FAQRow q="Can I switch plans later?" a="Yes — upgrade or downgrade any time. Changes are prorated automatically and reflected on your next invoice." />
             <FAQRow q="What payment methods do you accept?" a="All major credit cards via Stripe. ACH and invoicing are available on Studio plans on request." />
             <FAQRow q="Do videos roll over?" a="Unused videos do not roll over. Quotas reset at the start of each billing period." />
-            <FAQRow q="Do you offer refunds?" a="We don't offer refunds for partial billing periods, but you can cancel anytime and keep access through the period." />
+            <FAQRow q="Do you offer refunds?" a="We don&apos;t offer refunds for partial billing periods, but you can cancel anytime and keep access through the period." />
           </dl>
         </div>
       </section>

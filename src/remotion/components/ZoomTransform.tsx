@@ -9,7 +9,7 @@ import { computeCursorState } from "../lib/cursorPath";
 
 interface ZoomTransformProps {
   events: ClickEvent[];
-  durationMs: number;
+  durationMs?: number;
   viewportWidth: number;
   viewportHeight: number;
   recordingWidth: number;
@@ -27,8 +27,7 @@ const ZOOM_DWELL_MS = 1200;    // Hold zoom after click/type for 1.2s pause
 
 export const ZoomTransform: React.FC<ZoomTransformProps> = ({
   events,
-  durationMs,
-  viewportWidth,
+    viewportWidth,
   viewportHeight,
   recordingWidth,
   recordingHeight,

@@ -41,7 +41,7 @@ import {
 import { verifyDemoCompletion } from "./completion-verifier";
 import { scrollPage } from "./scroll-manager";
 import { buildEventLog } from "./recording-metadata";
-import { applySessionState } from "./auth-manager";
+import { applySessionState, SavedSession } from "./auth-manager";
 import { getProjectRoot } from "@/lib/project-root";
 import { resolveViewport } from "@/lib/executor";
 import { AuthOptions } from "@/lib/executor";
@@ -189,6 +189,16 @@ async function dispatchAction(
         return { success: true };
       }
 
+      case "recover": {
+        console.log("[V2 Loop] Executing 'recover' action: attempting to clear obstructions or refresh state.");
+        const cleared = await resolveObstructions(page);
+        if (!cleared) {
+           await page.keyboard.press("Escape");
+           await page.waitForTimeout(500);
+        }
+        return { success: true };
+      }
+
       case "finish":
       case "fail":
       case "replan":
@@ -279,15 +289,17 @@ export async function runV2Loop(
     // Apply cookies after context creation
     if (options?.auth?.mode === "cookies" && options.auth.cookies?.length) {
       await context.addCookies(options.auth.cookies);
-    } else if (options?.auth && (options.auth as any).cookies) {
-      await applySessionState(context, options.auth as any);
+    } else if (options?.auth && 'sessionId' in options.auth) {
+      await applySessionState(context, options.auth as unknown as SavedSession);
     }
 
     page = await context.newPage();
 
     // Navigate to starting URL
     console.log(`[V2 Loop] Navigating to ${url}`);
-    await page.goto(url, { waitUntil: "domcontentloaded", timeout: 20000 });
+    await page.goto(url, { waitUntil: "domcontentloaded", timeout: 60000 }).catch(e => {
+      console.warn(`[V2 Loop] page.goto timeout/error: ${e.message}, proceeding anyway.`);
+    });
     await page.waitForTimeout(2000);
 
     events.push({
@@ -304,7 +316,7 @@ export async function runV2Loop(
     const providedSession = !!(
       (options?.auth?.mode === "cookies" && options.auth.cookies?.length) ||
       (options?.auth?.mode === "storageState" && options.auth.storageState) ||
-      (options?.auth && (options.auth as any).cookies)
+      (options?.auth && 'sessionId' in options.auth)
     );
     const currentUrl = page.url().toLowerCase();
     const isLoginRoute =
@@ -404,8 +416,8 @@ export async function runV2Loop(
       // 1. Observe (no screenshot by default — Fix #7)
       const observation = await observeRuntimePage(page, {
         recentActions,
-        activeDemoStepId: activeDemoStep.id,
-        includeScreenshot: false,
+        activeDemoStep: activeDemoStep,
+        includeScreenshot: true,
       });
 
       // 2. Decide — Fix #4: full plan context
@@ -478,8 +490,8 @@ export async function runV2Loop(
           // Re-observe to get fresh evidence for completion check
           const freshObs = await observeRuntimePage(page, {
             recentActions,
-            activeDemoStepId: activeDemoStep.id,
-            includeScreenshot: false,
+            activeDemoStep: activeDemoStep,
+            includeScreenshot: true,
           });
 
           const completion = await verifyDemoCompletion({
@@ -643,6 +655,17 @@ export async function runV2Loop(
 
       let preActionTargetSnapshot: TargetVerificationSnapshot | undefined;
 
+      // Capture 'before' diagnostic screenshot for important actions
+      const isImportantAction = ["click", "type", "paste", "clear", "selectOption", "pressKey"].includes(decision.action);
+      if (isImportantAction) {
+         try {
+           const beforeBuffer = await page.screenshot({ type: "jpeg", quality: 60 });
+           fs.writeFileSync(path.join(jobDir, `step_${guardrailState.stepCount}_before.jpeg`), beforeBuffer);
+         } catch {
+           console.warn("[V2 Loop] Failed to save before screenshot");
+         }
+      }
+
       // Dispatch Browser Action
       if (actionResult.success) {
         if (decision.target?.id) {
@@ -654,6 +677,16 @@ export async function runV2Loop(
 
         const dispatchRes = await dispatchAction(page, decision, observation);
         actionResult = dispatchRes;
+      }
+
+      // Capture 'after' diagnostic screenshot
+      if (isImportantAction) {
+         try {
+           const afterBuffer = await page.screenshot({ type: "jpeg", quality: 60 });
+           fs.writeFileSync(path.join(jobDir, `step_${guardrailState.stepCount}_after.jpeg`), afterBuffer);
+         } catch {
+           console.warn("[V2 Loop] Failed to save after screenshot");
+         }
       }
 
       // Phase 5: Outcome Verification — Fix #2 + #3: pass activeDemoStep for stepProgress
@@ -732,7 +765,7 @@ export async function runV2Loop(
             targetMetadata = {
               role: matchedNode.role,
               text: matchedNode.text,
-              boundingBox: matchedNode.boundingBox,
+              bbox: matchedNode.boundingBox,
               confidence: decision.confidence,
             };
           } else {
@@ -922,6 +955,8 @@ function mapActionToEventType(action: string): DemoEvent["type"] {
     case "selectOption":
     case "pressKey":
       return "click"; // mapped to click for event log
+    case "recover":
+      return "recovery";
     default:
       return "click";
   }

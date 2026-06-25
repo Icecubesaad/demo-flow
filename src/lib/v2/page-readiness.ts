@@ -29,7 +29,10 @@ export async function waitForPageReadiness(page: Page, timeoutMs = 8000): Promis
   }
 
   // 2. Wait for loaders/spinners to disappear
-  const loaderSelectors = '.spinner, .loader, [aria-busy="true"], .loading, [id*="spinner"], [id*="loader"], [class*="spinner"], [class*="loader"]';
+  // IMPORTANT: Do NOT use [class*="loader"] or [class*="spinner"] — these substring-match
+  // Next.js image optimization classes (e.g. "next-image-loader") that are permanently visible,
+  // causing the readiness check to burn 8+ seconds on every step.
+  const loaderSelectors = '.spinner, .loader, [aria-busy="true"], .loading, [role="progressbar"], [data-loading="true"]';
   try {
     let loaderVisible = await page.locator(loaderSelectors).first().isVisible({ timeout: 500 }).catch(() => false);
     if (loaderVisible) {

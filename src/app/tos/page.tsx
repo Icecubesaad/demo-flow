@@ -11,7 +11,7 @@ export default function TosPage() {
       <LegalSection title="1. Acceptable use">
         <p>
           You may not use DemoFlow to automate illegal activities, scrape data in violation of a
-          site's Terms of Service, target sites with malware, or log into accounts that don't
+          site&apos;s Terms of Service, target sites with malware, or log into accounts that don&apos;t
           belong to you without explicit permission.
         </p>
         <p>
@@ -29,7 +29,7 @@ export default function TosPage() {
 
       <LegalSection title="3. Refund policy">
         <p>
-          We don't offer refunds for partially-used billing periods. You may cancel your subscription
+          We don&apos;t offer refunds for partially-used billing periods. You may cancel your subscription
           at any time and retain access until the end of your current billing period.
         </p>
       </LegalSection>
@@ -37,7 +37,7 @@ export default function TosPage() {
       <LegalSection title="4. Service availability">
         <p>
           DemoFlow is provided on a best-effort basis. We do not guarantee an SLA on the free tier.
-          Paid tiers include priority processing, but we don't guarantee 100% uptime.
+          Paid tiers include priority processing, but we don&apos;t guarantee 100% uptime.
         </p>
       </LegalSection>
 
@@ -50,7 +50,7 @@ export default function TosPage() {
 
       <LegalSection title="6. Liability disclaimer">
         <p>
-          DemoFlow is provided "as is" without warranties of any kind. In no event shall DemoFlow be
+          DemoFlow is provided &quot;as is&quot; without warranties of any kind. In no event shall DemoFlow be
           liable for any indirect, incidental, or consequential damages arising from your use of the
           service.
         </p>

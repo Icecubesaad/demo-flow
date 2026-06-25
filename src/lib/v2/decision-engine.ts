@@ -11,9 +11,9 @@ const RuntimeDecisionSchema = z.object({
     "selectOption", "scroll", "wait", "goBack", "replan",
     "finish", "fail",
   ]),
-  targetId: z.string().optional(),
-  text: z.string().optional(),
-  key: z.string().optional(),
+  targetId: z.string().nullable().optional(),
+  text: z.string().nullable().optional(),
+  key: z.string().nullable().optional(),
   reason: z.string(),
   expectedOutcome: z.string(),
   confidence: z.number().min(0).max(1),
@@ -27,18 +27,20 @@ Your job: decide the single next micro-action the browser agent should take.
 
 Rules:
 1. Pick EXACTLY ONE action from: click, type, paste, clear, pressKey, hover, selectOption, scroll, wait, goBack, replan, finish, fail.
-2. For click/type/hover/selectOption/clear, you MUST provide targetId — the stable id of the element from the interactive elements list.
-3. For type/paste, provide the text to enter in the "text" field.
-4. For pressKey, provide the key name in the "key" field (e.g. "Enter", "Escape", "Tab").
-5. For scroll, provide direction in the "text" field: "down", "up", or a specific element selector to scroll into view.
-6. For wait, the agent will pause briefly for page loading/transitions.
-7. Use "replan" only when the current demo step seems impossible from the current page state.
-8. Use "finish" when the demo plan's success criteria appear met.
-9. Use "fail" only when the situation is clearly unrecoverable (bot protection, canvas app, auth wall, etc.). Provide a clear reason.
-10. NEVER perform destructive actions (delete, remove, reset, drop) unless the demo goal explicitly requires it.
-11. If confidence is below 0.4, prefer "wait" or "replan" over a risky action.
-12. Keep reasons concise (one sentence).
-13. Do NOT return "finish" unless you can see visible evidence that the success criteria are met on the current page.
+2. You are looking at a screenshot with bright pink bounding boxes and numbered tags (e.g., [ 42 ]).
+3. For click/type/hover/selectOption/clear, you MUST provide targetId — the exact number inside the tag of the element you want to interact with, prepended with "v2-node-" (e.g., "v2-node-42"). If the tag says "42", your targetId MUST be "v2-node-42".
+4. For type/paste, provide the text to enter in the "text" field.
+5. For pressKey, provide the key name in the "key" field (e.g. "Enter", "Escape", "Tab").
+6. For scroll, provide direction in the "text" field: "down", "up", or a specific element selector to scroll into view.
+7. For wait, the agent will pause briefly for page loading/transitions.
+8. Use "replan" only when the current demo step seems impossible from the current page state.
+9. Use "finish" when the demo plan's success criteria appear met.
+10. Use "fail" only when the situation is clearly unrecoverable (bot protection, canvas app, auth wall, etc.). Provide a clear reason.
+11. NEVER perform destructive actions (delete, remove, reset, drop) unless the demo goal explicitly requires it.
+12. If confidence is below 0.4, prefer "wait" or "replan" over a risky action.
+13. Keep reasons concise (one sentence).
+14. Do NOT return "finish" unless you can see visible evidence that the success criteria are met on the current page.
+15. If a cookie banner, pop-up, or unexpected modal is visibly blocking your goal, use the "click" action to organically close or dismiss it before proceeding.
 
 Return ONLY a JSON object matching this schema:
 {
@@ -82,11 +84,11 @@ export interface DecisionResult {
  */
 function buildObservationPrompt(obs: RuntimeObservation): string {
   const elements = obs.interactiveElements
-    .slice(0, 30)
+    .slice(0, 100)
     .map(el => `  [${el.id}] ${el.role} "${el.text}" bbox=(${el.boundingBox.x},${el.boundingBox.y},${el.boundingBox.width}x${el.boundingBox.height}) visible=${el.isVisible} enabled=${el.isEnabled}`)
     .join("\n");
 
-  const textSample = obs.visibleText.slice(0, 20).join(" | ");
+  const textSample = obs.visibleText.slice(0, 50).join(" | ");
 
   return `URL: ${obs.url}
 Page State: loading=${obs.pageState.isLoading}, streaming=${obs.pageState.isStreaming}, hasModal=${obs.pageState.hasModal}
@@ -159,11 +161,23 @@ Decide the next micro-action.`;
       model,
       messages: [
         { role: "system", content: DECISION_SYSTEM_PROMPT },
-        { role: "user", content: userPrompt },
+        { 
+          role: "user", 
+          content: [
+            { type: "text", text: userPrompt },
+            ...(observation.screenshot ? [{
+              type: "image_url",
+              image_url: {
+                url: `data:image/jpeg;base64,${observation.screenshot.toString("base64")}`,
+                detail: "high"
+              }
+            } as const] : [])
+          ]
+        },
       ],
       response_format: { type: "json_object" },
       temperature: 0.1,
-      max_completion_tokens: 300,
+      max_completion_tokens: 800,
     });
 
     const tokensUsed = (response.usage?.prompt_tokens ?? 0) + (response.usage?.completion_tokens ?? 0);

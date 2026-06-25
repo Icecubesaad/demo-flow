@@ -1,12 +1,9 @@
 import fs from "fs";
 import { updateJob, updateJobInSupabase } from "@/lib/job-store";
-import { generateScript } from "@/lib/llm";
-import { executeFlow, AuthOptions } from "@/lib/executor";
+import { AuthOptions } from "@/lib/executor";
 import { renderCinematicVideo } from "@/lib/render";
 import { audit } from "@/lib/audit-log";
-import { screenLLMOutput } from "@/lib/policy-guard";
 import { analyzeSite } from "@/lib/site-analyzer";
-import { runWithRetry } from "@/lib/retry-orchestrator";
 import { refundUsage } from "@/lib/usage";
 import { sendVideoReadyEmail, sendFailureEmail } from "@/lib/email";
 import { releaseSlot } from "@/lib/rate-limit";
@@ -131,78 +128,41 @@ async function runPipeline(input: RunJobInput): Promise<void> {
   const siteContext = await analyzeSite(url);
   console.log(`[Pipeline ${jobId}] Site context: title="${siteContext.title}", ${siteContext.headings.length} headings, ${siteContext.primaryCTAs.length} CTAs, login=${siteContext.hasLoginForm}, banner=${siteContext.hasCookieBanner}`);
 
-  const useV2 = process.env.DEMOFLOW_USE_V2 === "true";
+  // ─── V2 Beta Pipeline Path ───
+  console.log(`[Pipeline ${jobId}] [V2 Beta Path] Step 1: Planning demo intent...`);
+  updateJob(jobId, { status: "generating_script", progress: 10 });
+  await updateJobInSupabase(jobId, userId, { status: "generating_script", progress: 10 });
 
-  let result;
+  const plan = await createDemoPlan(url, description, {
+    siteHeadings: siteContext.headings,
+    siteCTAs: siteContext.primaryCTAs,
+  });
 
-  if (useV2) {
-    // ─── V2 Beta Pipeline Path ───
-    console.log(`[Pipeline ${jobId}] [V2 Beta Path] Step 1: Planning demo intent...`);
-    updateJob(jobId, { status: "generating_script", progress: 10 });
-    await updateJobInSupabase(jobId, userId, { status: "generating_script", progress: 10 });
+  console.log(`[Pipeline ${jobId}] [V2 Beta Path] Step 2: Running V2 micro-action loop...`);
+  updateJob(jobId, { status: "executing_flow", progress: 30 });
+  await updateJobInSupabase(jobId, userId, { status: "executing_flow", progress: 30 });
 
-    const plan = await createDemoPlan(url, description, {
-      siteHeadings: siteContext.headings,
-      siteCTAs: siteContext.primaryCTAs,
-    });
+  const v2Result = await runV2Loop(jobId, url, plan, {
+    auth,
+    captureTier,
+    onProgress: async (step, message) => {
+      // Update progress dynamically as loop operates
+      const progress = Math.min(60, 30 + Math.round((step / 10) * 30));
+      updateJob(jobId, { progress });
+      await updateJobInSupabase(jobId, userId, { progress });
+    },
+  });
 
-    console.log(`[Pipeline ${jobId}] [V2 Beta Path] Step 2: Running V2 micro-action loop...`);
-    updateJob(jobId, { status: "executing_flow", progress: 30 });
-    await updateJobInSupabase(jobId, userId, { status: "executing_flow", progress: 30 });
-
-    const v2Result = await runV2Loop(jobId, url, plan, {
-      auth,
-      captureTier,
-      onProgress: async (step, message) => {
-        // Update progress dynamically as loop operates
-        const progress = Math.min(60, 30 + Math.round((step / 10) * 30));
-        updateJob(jobId, { progress });
-        await updateJobInSupabase(jobId, userId, { progress });
-      },
-    });
-
-    if (!v2Result.success) {
-      throw new Error(`Execution failed with reason: ${v2Result.failureReason} — ${v2Result.failureMessage}`);
-    }
-
-    console.log(`[Pipeline ${jobId}] V2 Loop complete. Video: ${v2Result.videoPath}, Duration: ${v2Result.duration}ms`);
-    result = {
-      videoPath: v2Result.videoPath,
-      eventsPath: v2Result.eventsPath,
-      duration: v2Result.duration,
-    };
-  } else {
-    // ─── V1 Original Pipeline Path ───
-    // Steps 1-2 wrapped in retry: script-gen + scout + post-scout validation.
-    result = await runWithRetry(async (attempt, lastError) => {
-      console.log(`[Pipeline ${jobId}] Attempt ${attempt}: Generating script${lastError ? " (with prior failure context)" : ""}...`);
-      updateJob(jobId, { status: "generating_script", progress: 10 });
-      await updateJobInSupabase(jobId, userId, { status: "generating_script", progress: 10 });
-      const steps = await generateScript(url, description, siteContext, lastError);
-      const llmPolicy = screenLLMOutput(steps, description);
-      if (!llmPolicy.ok) {
-        throw new Error(llmPolicy.reason);
-      }
-      console.log(`[Pipeline ${jobId}] Generated ${steps.length} steps:`, JSON.stringify(steps));
-
-      console.log(`[Pipeline ${jobId}] Attempt ${attempt}: Executing browser flow...`);
-      updateJob(jobId, { status: "executing_flow", progress: 30 });
-      await updateJobInSupabase(jobId, userId, { status: "executing_flow", progress: 30 });
-      const r = await executeFlow(
-        jobId,
-        steps,
-        async (step, total) => {
-          const progress = 30 + Math.round((step / total) * 30);
-          updateJob(jobId, { progress });
-          await updateJobInSupabase(jobId, userId, { progress });
-        },
-        auth,
-        { flowDescription: description, captureTier }
-      );
-      console.log(`[Pipeline ${jobId}] Execution complete. Video: ${r.videoPath}, Duration: ${r.duration}ms`);
-      return r;
-    }, 2);
+  if (!v2Result.success) {
+    throw new Error(`Execution failed with reason: ${v2Result.failureReason} — ${v2Result.failureMessage}`);
   }
+
+  console.log(`[Pipeline ${jobId}] V2 Loop complete. Video: ${v2Result.videoPath}, Duration: ${v2Result.duration}ms`);
+  const result = {
+    videoPath: v2Result.videoPath,
+    eventsPath: v2Result.eventsPath,
+    duration: v2Result.duration,
+  };
 
   // Step 3: Render cinematic video via Remotion
   console.log(`[Pipeline ${jobId}] Step 3: Rendering cinematic video...`);

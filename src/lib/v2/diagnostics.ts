@@ -6,7 +6,7 @@ import { FailureReason, RunDiagnostic, RunDiagnosticStep } from "./types";
  * Recursively sweeps through an object or array to redact any keys that
  * match sensitive patterns (passwords, tokens, cookies, auth headers, secret keys, etc.).
  */
-export function redactSensitiveFields(obj: any): any {
+export function redactSensitiveFields(obj: unknown): unknown {
   if (obj === null || obj === undefined) {
     return obj;
   }
@@ -16,16 +16,17 @@ export function redactSensitiveFields(obj: any): any {
   }
 
   if (typeof obj === "object") {
+    const record = obj as Record<string, unknown>;
     let isPasswordAction = false;
-    if (obj && obj.target && typeof obj.target === "object") {
-      const targetStr = JSON.stringify(obj.target).toLowerCase();
+    if (record.target && typeof record.target === "object") {
+      const targetStr = JSON.stringify(record.target).toLowerCase();
       if (targetStr.includes("password") || targetStr.includes("pass")) {
         isPasswordAction = true;
       }
     }
 
-    const redacted: Record<string, any> = {};
-    for (const key of Object.keys(obj)) {
+    const redacted: Record<string, unknown> = {};
+    for (const key of Object.keys(record)) {
       const lowerKey = key.toLowerCase();
       
       const isSensitive = 
@@ -51,7 +52,7 @@ export function redactSensitiveFields(obj: any): any {
       if (isSensitive) {
         redacted[key] = "[REDACTED]";
       } else {
-        redacted[key] = redactSensitiveFields(obj[key]);
+        redacted[key] = redactSensitiveFields(record[key]);
       }
     }
     return redacted;

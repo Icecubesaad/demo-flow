@@ -31,7 +31,7 @@ export default function ResetPage() {
   return (
     <AuthShell
       title="Reset your password."
-      subtitle="Enter your email and we'll send you a secure reset link."
+      subtitle="Enter your email and we&apos;ll send you a secure reset link."
       footer={
         <>
           Remembered it?{" "}

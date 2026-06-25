@@ -70,7 +70,6 @@ export function computeCursorRender(
 
 export const CursorOverlay: React.FC<CursorOverlayProps> = ({
   events,
-  durationMs,
   viewportWidth,
   viewportHeight,
   recordingWidth,
@@ -98,6 +97,7 @@ export const CursorOverlay: React.FC<CursorOverlayProps> = ({
         zIndex: 100,
       }}
     >
+      {/* eslint-disable-next-line @next/next/no-img-element */}
       <img
         src={CURSOR_SVG}
         alt="cursor"

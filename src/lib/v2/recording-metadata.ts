@@ -19,12 +19,12 @@ export function buildEventLog(
     // 1. Calculate cursor focus coordinates
     let x = viewport.width / 2;
     let y = viewport.height / 2;
-    let boundingBox = de.target?.boundingBox
+    const boundingBox = de.target?.bbox
       ? {
-          x: de.target.boundingBox.x,
-          y: de.target.boundingBox.y,
-          width: de.target.boundingBox.width,
-          height: de.target.boundingBox.height,
+          x: de.target.bbox.x,
+          y: de.target.bbox.y,
+          width: de.target.bbox.width,
+          height: de.target.bbox.height,
         }
       : undefined;
 
@@ -52,7 +52,7 @@ export function buildEventLog(
       typingDuration: de.type === "type" ? 1500 : undefined,
       duration: de.type === "wait" || de.type === "highlight" ? de.durationMs || 2000 : undefined,
       // V2 Metadata mappings
-      semanticTargetInfo: de.target ? { role: de.target.role, text: de.target.text, id: (de.target as any).id } : undefined,
+      semanticTargetInfo: de.target ? { role: de.target.role, text: de.target.text } : undefined,
       confidence: de.target?.confidence,
       demoStepId: de.demoStepId,
       visualIntent: de.visualIntent,

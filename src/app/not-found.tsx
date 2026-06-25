@@ -14,7 +14,7 @@ export default function NotFound() {
           404
         </div>
         <h1 className="mt-2 font-display text-[40px] leading-[1.0] font-extrabold tracking-tight">
-          Cut. That page doesn't exist.
+          Cut. That page doesn&apos;t exist.
         </h1>
         <p className="mt-4 text-body-lg text-[var(--charcoal)] max-w-md mx-auto">
           The link you followed may be broken or the page may have moved.

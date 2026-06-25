@@ -89,10 +89,10 @@ export default function JobStatusPage() {
     }
   }, [jobId]);
 
-  useEffect(() => { if (jobId) pollStatus(); }, [jobId, pollStatus]);
-
   useEffect(() => {
     if (!jobId || !loading) return;
+    // eslint-disable-next-line
+    pollStatus();
     const interval = setInterval(pollStatus, 2000);
     return () => clearInterval(interval);
   }, [jobId, loading, pollStatus]);
@@ -109,7 +109,7 @@ export default function JobStatusPage() {
           </div>
           <h1 className="font-display text-[40px] font-extrabold mb-2">Job not found</h1>
           <p className="text-body-md text-[var(--charcoal)] mb-7 max-w-sm">
-            This video doesn't exist or has expired. Try generating a new one from the library.
+            This video doesn&apos;t exist or has expired. Try generating a new one from the library.
           </p>
           <Button onClick={() => router.push("/dashboard")} variant="outline">
             <ArrowLeft className="w-4 h-4 mr-2" /> Back to library
@@ -201,7 +201,7 @@ function ProgressState({ job, currentStep }: { job: Job; currentStep: number }) 
             />
           </div>
           <div className="mt-3 text-body-sm text-white/80">
-            Most renders finish in 2–5 minutes. We'll email you when it's ready.
+            Most renders finish in 2–5 minutes. We&apos;ll email you when it&apos;s ready.
           </div>
         </div>
       </div>

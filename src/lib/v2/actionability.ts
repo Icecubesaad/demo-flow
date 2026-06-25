@@ -37,7 +37,7 @@ export async function checkActionability(
   };
 
   const originalSelector = `[data-v2-id="${targetNode.id}"]`;
-  let selector = originalSelector;
+  const selector = originalSelector;
 
   while (Date.now() - startTime < timeoutMs) {
     try {
@@ -82,7 +82,7 @@ export async function checkActionability(
       // 1.5. Scroll into view
       try {
         await locator.scrollIntoViewIfNeeded({ timeout: 500 });
-      } catch (e) {
+      } catch {
         // Might be impossible to scroll, we'll catch visibility issues below
       }
 
@@ -162,11 +162,38 @@ export async function checkActionability(
           return { isCovered: false };
         }
 
+        // Modern UI frameworks (Radix, Headless UI, Vercel) wrap checkboxes/radios
+        // with decorative <span>, <label>, <svg>, or <div> elements. These are NOT
+        // real obstructions — clicks on them naturally propagate to the underlying control.
+        const topTag = topEl.tagName.toLowerCase();
+        const elTag = el.tagName.toLowerCase();
+        const isFormControl = elTag === "input" || elTag === "select" || elTag === "textarea";
+        const isDecorativeWrapper = ["span", "label", "svg", "path", "div", "i"].includes(topTag);
+
+        if (isFormControl && isDecorativeWrapper) {
+          // Check if the covering element is a sibling or closely related
+          const shareParent = el.parentElement && el.parentElement.contains(topEl);
+          if (shareParent) {
+            return { isCovered: false };
+          }
+        }
+
+        // Also allow if the covering element is a label FOR this element
+        if (topTag === "label") {
+          const labelFor = (topEl as HTMLLabelElement).htmlFor;
+          if (labelFor && el.id === labelFor) {
+            return { isCovered: false };
+          }
+          if (topEl.contains(el)) {
+            return { isCovered: false };
+          }
+        }
+
         return {
           isCovered: true,
-          topElementTag: topEl.tagName.toLowerCase(),
+          topElementTag: topTag,
           topElementId: topEl.id,
-          topElementClass: topEl.className,
+          topElementClass: (topEl as HTMLElement).className,
         };
       }, selector);
 
