@@ -22,6 +22,42 @@ export enum FailureReason {
   UNKNOWN = "UNKNOWN"
 }
 
+export type JobFailureCategory =
+  | "user_action_required"
+  | "unsupported_site"
+  | "temporary_infra"
+  | "agent_uncertain"
+  | "unknown";
+
+export type SiteClassificationKind =
+  | "public_page"
+  | "auth_required"
+  | "marketing"
+  | "docs"
+  | "ecommerce"
+  | "dashboard_saas"
+  | "canvas_heavy"
+  | "iframe_heavy"
+  | "bot_protected"
+  | "unknown";
+
+export interface SiteClassification {
+  kind: SiteClassificationKind;
+  supported: boolean;
+  reason: string;
+  failureReason?: FailureReason;
+  signals: {
+    hasLoginForm?: boolean;
+    hasCookieBanner?: boolean;
+    hasCanvas?: boolean;
+    canvasCount?: number;
+    iframeCount?: number;
+    crossOriginIframeCount?: number;
+    botProtectionDetected?: boolean;
+    keywordMatches?: string[];
+  };
+}
+
 export interface DemoStep {
   id: string;
   intent: string;
@@ -174,6 +210,8 @@ export interface RunDiagnostic {
   jobId: string;
   url: string;
   goal: string;
+  plan?: DemoPlan;
+  siteClassification?: SiteClassification;
   startedAt: number;
   finishedAt?: number;
   totalCostUsd: number;

@@ -214,9 +214,7 @@ async function verifyClick(
       success: true,
       reason: `URL changed from ${initialUrl} to ${page.url()}`,
       nextRecommendation: "continue",
-      stepProgress: shouldAdvance(page.url(), activeDemoStep)
-        ? "advance"
-        : "stay",
+      stepProgress: "advance",
     };
   }
 

@@ -23,7 +23,7 @@ export interface CursorState {
 }
 
 // How long the cursor takes to move from one point to the next
-const CURSOR_MOVE_DURATION_MS = 700;
+const CURSOR_MOVE_DURATION_MS = 450;
 
 // Pixel threshold (in RECORDING coords) — if next target is within this distance,
 // don't zoom out between them (e.g. email → password fields)
@@ -144,21 +144,21 @@ export function computeCursorState(
   if (nextIdx < targets.length) {
     const nextTarget = targets[nextIdx];
     const currentTarget = targets[lastIdx];
-    let settleMs = 200;
+    let settleMs = 120;
     if (currentTarget.label && currentTarget.label.startsWith("open dropdown")) {
-      settleMs = 1000; // Bumped up from 500ms to 1s pause after dropdown trigger click
+      settleMs = 450;
     }
 
     const currentActionEnd = currentTarget.type === "type" && currentTarget.typingDuration
-      ? currentTarget.timestamp + currentTarget.typingDuration + 300 // +300ms settle after typing
+      ? currentTarget.timestamp + currentTarget.typingDuration + 150
       : currentTarget.timestamp + settleMs;
 
     // Calculate available gap between current action end and next event
     const availableGap = nextTarget.timestamp - currentActionEnd;
 
-    // Use the shorter of CURSOR_MOVE_DURATION_MS or the available gap (clamped to 200ms minimum)
+    // Use the shorter of CURSOR_MOVE_DURATION_MS or the available gap (clamped to 160ms minimum)
     // This ensures cursor approach fits within the visible video, even after trimming
-    const effectiveMoveDuration = Math.max(200, Math.min(CURSOR_MOVE_DURATION_MS, availableGap));
+    const effectiveMoveDuration = Math.max(160, Math.min(CURSOR_MOVE_DURATION_MS, availableGap));
 
     // The move starts effectiveMoveDuration before the next event,
     // but NEVER before the current action finishes.

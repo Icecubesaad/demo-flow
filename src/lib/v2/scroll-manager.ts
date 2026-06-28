@@ -27,18 +27,41 @@ export async function scrollPage(
       }
 
       // Check scroll boundary inside the container
-      const scrollCoords = await page.evaluate(({sel, dir}) => {
+      const scrollCoords = await page.evaluate(async ({sel, dir}) => {
+        const animateScroll = (
+          setter: (progress: number) => void,
+          durationMs: number,
+        ) =>
+          new Promise<void>((resolve) => {
+            const start = performance.now();
+            const easeInOut = (t: number) =>
+              t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+            const tick = (now: number) => {
+              const raw = Math.min(1, (now - start) / durationMs);
+              setter(easeInOut(raw));
+              if (raw >= 1) {
+                resolve();
+                return;
+              }
+              requestAnimationFrame(tick);
+            };
+            requestAnimationFrame(tick);
+          });
+
         const el = document.querySelector(sel);
         if (!el) return { scrolled: false, isDeadEnd: true, x: 0, y: 0 };
 
         const beforeY = el.scrollTop;
-        const amount = dir === "up" ? -300 : 300;
+        const amount = dir === "up" ? -520 : 520;
+        const targetY = Math.max(
+          0,
+          Math.min(el.scrollHeight - el.clientHeight, beforeY + amount),
+        );
         
-        // Prevent setting scrollTop below 0 or above scrollHeight manually since it might wrap in some buggy browsers,
-        // though browser naturally caps it.
-        el.scrollTop += amount;
-        
-        // Wait briefly for layout
+        await animateScroll((progress) => {
+          el.scrollTop = beforeY + (targetY - beforeY) * progress;
+        }, 900);
+
         const afterY = el.scrollTop;
         const reachedEnd = Math.ceil(el.scrollTop + el.clientHeight) >= el.scrollHeight - 5;
         const reachedTop = el.scrollTop <= 5;
@@ -62,9 +85,35 @@ export async function scrollPage(
       const scrollHeight = await page.evaluate(() => document.documentElement.scrollHeight);
       const clientHeight = await page.evaluate(() => window.innerHeight);
 
-      const amount = direction === "up" ? -400 : 400;
-      await page.mouse.wheel(0, amount);
-      await page.waitForTimeout(300); // Allow scroll transition to finish
+      const amount = direction === "up" ? -650 : 650;
+      await page.evaluate(async ({ amount }) => {
+        const animateScroll = (
+          setter: (progress: number) => void,
+          durationMs: number,
+        ) =>
+          new Promise<void>((resolve) => {
+            const start = performance.now();
+            const easeInOut = (t: number) =>
+              t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+            const tick = (now: number) => {
+              const raw = Math.min(1, (now - start) / durationMs);
+              setter(easeInOut(raw));
+              if (raw >= 1) {
+                resolve();
+                return;
+              }
+              requestAnimationFrame(tick);
+            };
+            requestAnimationFrame(tick);
+          });
+
+        const startY = window.scrollY;
+        const maxY = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+        const targetY = Math.max(0, Math.min(maxY, startY + amount));
+        await animateScroll((progress) => {
+          window.scrollTo(window.scrollX, startY + (targetY - startY) * progress);
+        }, 950);
+      }, { amount });
 
       const afterCoords = await page.evaluate(() => ({ x: window.scrollX, y: window.scrollY }));
 

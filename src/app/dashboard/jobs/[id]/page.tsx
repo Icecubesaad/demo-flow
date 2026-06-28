@@ -13,7 +13,8 @@ type JobStatus =
   | "rendering_video"
   | "applying_motion_blur"
   | "complete"
-  | "error";
+  | "error"
+  | "canceled";
 
 interface Job {
   id: string;
@@ -23,6 +24,10 @@ interface Job {
   description: string;
   videoUrl?: string;
   error?: string;
+  errorCode?: string;
+  failureCategory?: string;
+  failureDetails?: string;
+  siteClassification?: string;
   createdAt: number;
 }
 
@@ -43,6 +48,7 @@ const STATUS_LABELS: Record<JobStatus, string> = {
   applying_motion_blur: "Applying motion blur...",
   complete: "Done!",
   error: "Something went wrong",
+  canceled: "Canceled",
 };
 
 const STATUS_PROGRESS: Record<JobStatus, number> = {
@@ -53,6 +59,7 @@ const STATUS_PROGRESS: Record<JobStatus, number> = {
   applying_motion_blur: 92,
   complete: 100,
   error: 0,
+  canceled: 0,
 };
 
 function getStepIndex(status: JobStatus): number {
@@ -149,8 +156,8 @@ export default function JobStatusPage() {
 
         {!job ? (
           <SkeletonState />
-        ) : job.status === "error" ? (
-          <ErrorState error={job.error} onRetry={() => router.push("/dashboard/new")} />
+        ) : job.status === "error" || job.status === "canceled" ? (
+          <ErrorState job={job} onRetry={() => router.push("/dashboard/new")} />
         ) : job.status === "complete" && job.videoUrl ? (
           <CompleteState jobId={jobId} videoUrl={job.videoUrl} onAgain={() => router.push("/dashboard/new")} />
         ) : (
@@ -307,7 +314,29 @@ function CompleteState({ jobId, videoUrl, onAgain }: { jobId: string; videoUrl: 
   );
 }
 
-function ErrorState({ error, onRetry }: { error?: string; onRetry: () => void }) {
+function recoveryCopy(job: Job): string {
+  switch (job.errorCode) {
+    case "AUTH_REQUIRED":
+    case "AUTH_EXPIRED":
+      return "Reconnect the login session, then try again.";
+    case "BOT_PROTECTION_DETECTED":
+      return "This site is outside the current beta. Try a public product page or request Studio manual review.";
+    case "CANVAS_UNSUPPORTED":
+    case "IFRAME_UNSUPPORTED":
+      return "This workflow is not reliable in the current beta. Try a standard HTML page or a simpler dashboard route.";
+    case "TARGET_NOT_FOUND":
+    case "TARGET_NOT_ACTIONABLE":
+    case "MODEL_UNCERTAIN":
+      return "Try a more specific prompt with the exact page, button, or section name.";
+    case "USER_CANCELED":
+      return "This queued job was canceled before execution. No successful-video credit was consumed.";
+    default:
+      return "Try again with a clearer flow. Studio users can request manual rescue with this job id.";
+  }
+}
+
+function ErrorState({ job, onRetry }: { job: Job; onRetry: () => void }) {
+  const retryMakesSense = !["BOT_PROTECTION_DETECTED", "CANVAS_UNSUPPORTED", "IFRAME_UNSUPPORTED"].includes(job.errorCode ?? "");
   return (
     <div className="rounded-3xl p-10 text-center bg-[var(--surface-card)] border border-[var(--hairline)]">
       <div className="mx-auto w-14 h-14 rounded-2xl flex items-center justify-center bg-red-50 mb-5">
@@ -315,11 +344,32 @@ function ErrorState({ error, onRetry }: { error?: string; onRetry: () => void })
       </div>
       <h3 className="font-display text-[28px] font-bold mb-2">Generation failed</h3>
       <p className="text-body-md text-[var(--charcoal)] mb-7 max-w-md mx-auto">
-        {error || "An unexpected error occurred during the render. Please try again — your quota was not consumed."}
+        {job.error || "An unexpected error occurred during the render. Please try again — your quota was not consumed."}
       </p>
-      <Button onClick={onRetry} size="lg">
-        <RotateCcw className="w-4 h-4 mr-2" /> Try again
-      </Button>
+      <div className="max-w-lg mx-auto text-left rounded-2xl bg-[var(--surface-bone)] border border-[var(--hairline)] p-5 mb-6">
+        <div className="grid sm:grid-cols-2 gap-3 text-caption-md">
+          <div>
+            <div className="uppercase tracking-[0.1em] text-[var(--charcoal)]">Code</div>
+            <div className="font-mono text-[var(--ink)]">{job.errorCode || "UNKNOWN"}</div>
+          </div>
+          <div>
+            <div className="uppercase tracking-[0.1em] text-[var(--charcoal)]">Category</div>
+            <div className="font-mono text-[var(--ink)]">{job.failureCategory || "unknown"}</div>
+          </div>
+        </div>
+        <div className="mt-4 text-body-sm text-[var(--charcoal)]">{recoveryCopy(job)}</div>
+        {job.siteClassification && (
+          <div className="mt-3 text-caption-md text-[var(--charcoal)]">
+            Site classification: <span className="font-mono text-[var(--ink)]">{job.siteClassification}</span>
+          </div>
+        )}
+      </div>
+      {retryMakesSense && (
+        <Button onClick={onRetry} size="lg">
+          <RotateCcw className="w-4 h-4 mr-2" /> Try again
+        </Button>
+      )}
     </div>
   );
 }
+

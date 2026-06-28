@@ -14,8 +14,12 @@ export function buildEventLog(
 ): EventLog {
   const events: ClickEvent[] = [];
   const activitySegments: ActivitySegment[] = [];
+  const normalizedEvents = removeRepeatedTakes(demoEvents);
+  const hasMeaningfulActions = normalizedEvents.some(
+    (event) => event.type !== "navigation" && event.type !== "failure",
+  );
 
-  for (const de of demoEvents) {
+  for (const de of normalizedEvents) {
     // 1. Calculate cursor focus coordinates
     let x = viewport.width / 2;
     let y = viewport.height / 2;
@@ -49,8 +53,8 @@ export function buildEventLog(
       label: de.label,
       type: clickType,
       boundingBox,
-      typingDuration: de.type === "type" ? 1500 : undefined,
-      duration: de.type === "wait" || de.type === "highlight" ? de.durationMs || 2000 : undefined,
+      typingDuration: de.type === "type" ? Math.max(800, de.durationMs ?? 1200) : undefined,
+      duration: eventDuration(de),
       // V2 Metadata mappings
       semanticTargetInfo: de.target ? { role: de.target.role, text: de.target.text } : undefined,
       confidence: de.target?.confidence,
@@ -63,10 +67,16 @@ export function buildEventLog(
 
     // 4. Record ActivitySegments for dead-time trimming
     // Active events define the windows of time where visual elements are in action.
-    let duration = 1000; // default active buffer
-    if (de.type === "type") duration = 2000;
-    else if (de.type === "wait" || de.type === "highlight") duration = de.durationMs || 2000;
-    else if (de.type === "navigation") duration = 3000; // longer for page navigation loads
+    if (de.type === "navigation" && hasMeaningfulActions) {
+      continue;
+    }
+
+    let duration = eventDuration(de) ?? 1000; // default active buffer
+    if (de.type === "type") duration = Math.max(duration, 1200);
+    else if (de.type === "wait" || de.type === "highlight") duration = de.durationMs || 1800;
+    else if (de.type === "navigation") duration = Math.max(duration, 1800);
+    else if (de.type === "scroll") duration = Math.max(duration, 1800);
+    else if (de.type === "finish") duration = de.durationMs || 2500;
 
     activitySegments.push({
       startMs: Math.max(0, de.timestampMs - 200),
@@ -82,4 +92,48 @@ export function buildEventLog(
     url: startingUrl,
     activitySegments,
   };
+}
+
+function eventDuration(event: DemoEvent): number | undefined {
+  if (event.type === "scroll") return Math.max(event.durationMs ?? 0, 1400);
+  if (event.type === "finish") return Math.max(event.durationMs ?? 0, 2500);
+  return event.durationMs;
+}
+
+function removeRepeatedTakes(events: DemoEvent[]): DemoEvent[] {
+  const ordered = [...events].sort((a, b) => a.timestampMs - b.timestampMs);
+  const keep = ordered.map(() => true);
+  const lastByKey = new Map<string, number>();
+
+  ordered.forEach((event, index) => {
+    const key = repeatKey(event);
+    if (!key) return;
+
+    const previousIndex = lastByKey.get(key);
+    if (previousIndex !== undefined) {
+      keep[previousIndex] = false;
+    }
+    lastByKey.set(key, index);
+  });
+
+  return ordered.filter((_, index) => keep[index]);
+}
+
+function repeatKey(event: DemoEvent): string | null {
+  if (event.type !== "type" && event.type !== "click") return null;
+  const targetText = normalizeText(event.target?.text);
+  const targetRole = normalizeText(event.target?.role);
+  const label = normalizeText(event.label).slice(0, 48);
+  const stepId = event.demoStepId || "unknown-step";
+
+  if (!targetText && !label) return null;
+  return [event.type, stepId, targetRole, targetText || label].join("|");
+}
+
+function normalizeText(value?: string): string {
+  return (value || "")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .replace(/[^a-z0-9 ._/-]/g, "")
+    .trim();
 }

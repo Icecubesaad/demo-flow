@@ -1,10 +1,11 @@
 import fs from "fs";
+import path from "path";
 import { updateJob, updateJobInSupabase } from "@/lib/job-store";
 import { AuthOptions } from "@/lib/executor";
 import { renderCinematicVideo } from "@/lib/render";
 import { audit } from "@/lib/audit-log";
 import { analyzeSite } from "@/lib/site-analyzer";
-import { refundUsage } from "@/lib/usage";
+import { consumeUsageCredit, releaseUsageCredit } from "@/lib/usage";
 import { sendVideoReadyEmail, sendFailureEmail } from "@/lib/email";
 import { releaseSlot } from "@/lib/rate-limit";
 import { runWithJobContext } from "@/lib/job-context";
@@ -13,6 +14,8 @@ import { EventLog } from "@/remotion/types";
 // V2 Imports
 import { createDemoPlan } from "@/lib/v2/demo-planner";
 import { runV2Loop } from "@/lib/v2/runtime-loop";
+import { classifyFailureCategory } from "@/lib/v2/site-classifier";
+import { FailureReason } from "@/lib/v2/types";
 
 export interface RunJobInput {
   jobId: string;
@@ -23,6 +26,7 @@ export interface RunJobInput {
   ip: string | undefined;
   auth?: AuthOptions;
   captureTier?: string;
+  reservedCreditId?: string | null;
 }
 
 export function mapPipelineError(err: unknown): { message: string; code: string; status: number } {
@@ -103,13 +107,18 @@ export function runJob(input: RunJobInput): Promise<void> {
         status: "error",
         error: mapped.message,
         errorCode: mapped.code,
+        failureCategory: classifyFailureCategory(mapped.code as FailureReason),
+        failureDetails: mapped.message,
       });
       await updateJobInSupabase(jobId, input.userId, {
         status: "error",
         error_message: mapped.message,
         error_code: mapped.code,
+        failure_category: classifyFailureCategory(mapped.code as FailureReason),
+        failure_details: mapped.message,
+        worker_heartbeat_at: new Date().toISOString(),
       });
-      await refundUsage(input.userId);
+      await releaseUsageCredit(input.userId, input.reservedCreditId);
       if (input.userEmail) await sendFailureEmail(input.userEmail, mapped.message);
       audit({ ip: input.ip, userId: input.userId, jobId, url: input.url, description: input.description, status: "error", error: mapped.message, code: mapped.code });
     } finally {
@@ -119,7 +128,7 @@ export function runJob(input: RunJobInput): Promise<void> {
 }
 
 async function runPipeline(input: RunJobInput): Promise<void> {
-  const { jobId, url, description, userId, userEmail, ip, auth, captureTier } = input;
+  const { jobId, url, description, userId, userEmail, ip, auth, captureTier, reservedCreditId } = input;
 
   // Step 0: Pre-analyze the site so the LLM can ground its script.
   console.log(`[Pipeline ${jobId}] Step 0: Analyzing site...`);
@@ -145,15 +154,27 @@ async function runPipeline(input: RunJobInput): Promise<void> {
   const v2Result = await runV2Loop(jobId, url, plan, {
     auth,
     captureTier,
+    siteContext,
     onProgress: async (step, message) => {
       // Update progress dynamically as loop operates
       const progress = Math.min(60, 30 + Math.round((step / 10) * 30));
       updateJob(jobId, { progress });
-      await updateJobInSupabase(jobId, userId, { progress });
+      await updateJobInSupabase(jobId, userId, {
+        progress,
+        worker_heartbeat_at: new Date().toISOString(),
+      });
     },
   });
 
   if (!v2Result.success) {
+    await updateJobInSupabase(jobId, userId, {
+      failure_category: classifyFailureCategory(v2Result.failureReason),
+      failure_details: v2Result.failureMessage ?? null,
+      diagnostic_trace_url: v2Result.tracePath,
+      plan_snapshot: plan,
+      site_classification: v2Result.diagnostic.siteClassification ?? null,
+      worker_heartbeat_at: new Date().toISOString(),
+    });
     throw new Error(`Execution failed with reason: ${v2Result.failureReason} — ${v2Result.failureMessage}`);
   }
 
@@ -204,7 +225,12 @@ async function runPipeline(input: RunJobInput): Promise<void> {
     video_url: storagePath,
     duration_ms: result.duration,
     completed_at: new Date().toISOString(),
+    diagnostic_trace_url: v2Result.tracePath,
+    plan_snapshot: plan,
+    site_classification: v2Result.diagnostic.siteClassification ?? null,
+    worker_heartbeat_at: new Date().toISOString(),
   });
+  await consumeUsageCredit(userId, reservedCreditId);
   if (userEmail) await sendVideoReadyEmail(userEmail, `/api/download?jobId=${jobId}`, jobId);
   audit({ ip, userId, jobId, url, description, status: "complete" });
   console.log(`[Pipeline ${jobId}] COMPLETE! Video URL: /api/download?jobId=${jobId}`);

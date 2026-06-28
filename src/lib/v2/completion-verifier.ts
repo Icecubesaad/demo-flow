@@ -39,17 +39,6 @@ export async function verifyDemoCompletion(args: {
   const { plan, observation, currentStepIndex, completedStepIds } = args;
   
   const totalSteps = plan.narrative.length;
-  const onFinalStep = currentStepIndex >= totalSteps - 1;
-
-  if (!onFinalStep) {
-    return {
-      success: false,
-      confidence: 0,
-      reason: `Only on step ${currentStepIndex + 1}/${totalSteps}. Completed ${completedStepIds.length}/${totalSteps} narrative steps so far.`,
-      evidence: [],
-      nextRecommendation: "continue",
-    };
-  }
 
   const apiKey = process.env.OPENAI_API_KEY || process.env.OPENROUTER_API_KEY;
   if (!apiKey || !observation.screenshot) {
@@ -77,13 +66,15 @@ export async function verifyDemoCompletion(args: {
 
   const userPrompt = `You are evaluating if a browser automation demo has successfully completed its goal.
 Target Goal: ${plan.goal}
+Internal Progress: step ${currentStepIndex + 1}/${totalSteps}; completed narrative ids: ${completedStepIds.join(", ") || "(none)"}
 Success Criteria:
 ${plan.successCriteria.map(c => "- " + c).join("\n")}
 
 Visual Priorities to look for:
 ${plan.visualPriorities.map(c => "- " + c).join("\n")}
 
-Look at the screenshot of the current page. Are the success criteria visibly met? 
+Look at the screenshot of the current page. Are the success criteria visibly met?
+Important: the internal step index may be stale. Judge completion from visible page evidence and the success criteria, not from internal progress alone.
 If yes, set success to true. If they are mostly met but something minor is missing, you can set success to true but note it in evidence. 
 If the primary success criteria are NOT met, set success to false and recommend 'replan'.
 
@@ -130,7 +121,7 @@ You MUST return a JSON object exactly matching this schema:
     const result = CompletionSchema.safeParse(parsed);
     
     if (!result.success) {
-      console.warn("[CompletionVerifier V2] Zod validation failed:", result.error.errors);
+      console.warn("[CompletionVerifier V2] Zod validation failed:", result.error.issues);
       return {
         success: false,
         confidence: 0,

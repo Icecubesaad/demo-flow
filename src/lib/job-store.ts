@@ -50,6 +50,7 @@ export interface CreateJobInSupabaseOptions {
   idempotencyKey?: string | null;
   authPayload?: object | null;
   captureTier?: string | null;
+  reservedCreditId?: string | null;
 }
 
 /**
@@ -90,6 +91,7 @@ export async function createJobInSupabase(
     idempotency_key: options.idempotencyKey ?? null,
     auth_payload: options.authPayload ?? null,
     capture_tier: options.captureTier ?? null,
+    reserved_credit_id: options.reservedCreditId ?? null,
   });
 
   if (error) {
@@ -112,7 +114,7 @@ export async function createJobInSupabase(
 
 export function updateJob(
   id: string,
-  updates: Partial<Pick<Job, "status" | "progress" | "videoUrl" | "error" | "errorCode">>
+  updates: Partial<Pick<Job, "status" | "progress" | "videoUrl" | "error" | "errorCode" | "failureCategory" | "failureDetails" | "diagnosticTraceUrl" | "siteClassification">>
 ): Job | undefined {
   const job = cache.get(id) ?? readJobFile(id);
   if (!job) return undefined;
@@ -134,6 +136,12 @@ export async function updateJobInSupabase(
     error_code?: string | null;
     duration_ms?: number | null;
     completed_at?: string | null;
+    failure_category?: string | null;
+    failure_details?: string | null;
+    diagnostic_trace_url?: string | null;
+    plan_snapshot?: object | null;
+    site_classification?: object | string | null;
+    worker_heartbeat_at?: string | null;
   }
 ) {
   if (TESTING) return;
@@ -177,7 +185,7 @@ export async function listJobsForUser(userId: string): Promise<Job[]> {
     const admin = createAdminClient();
     const { data } = await admin
       .from("jobs")
-      .select("id, status, progress, url, description, video_url, error_message, error_code, created_at")
+        .select("id, status, progress, url, description, video_url, error_message, error_code, failure_category, failure_details, diagnostic_trace_url, site_classification, created_at")
       .eq("user_id", userId)
       .order("created_at", { ascending: false });
 
@@ -191,6 +199,10 @@ export async function listJobsForUser(userId: string): Promise<Job[]> {
         videoUrl: row.video_url ?? undefined,
         error: row.error_message ?? undefined,
         errorCode: row.error_code ?? undefined,
+        failureCategory: row.failure_category ?? undefined,
+        failureDetails: row.failure_details ?? undefined,
+        diagnosticTraceUrl: row.diagnostic_trace_url ?? undefined,
+        siteClassification: typeof row.site_classification === "string" ? row.site_classification : row.site_classification?.kind,
         createdAt: new Date(row.created_at).getTime(),
       }));
     }

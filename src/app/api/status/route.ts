@@ -34,7 +34,7 @@ export async function GET(request: Request) {
       const admin = createAdminClient();
       const { data: row } = await admin
         .from("jobs")
-        .select("id, status, progress, url, description, video_url, error_message, error_code, created_at")
+        .select("id, status, progress, url, description, video_url, error_message, error_code, failure_category, failure_details, diagnostic_trace_url, site_classification, created_at")
         .eq("id", jobId)
         .eq("user_id", userId)
         .maybeSingle();
@@ -48,6 +48,10 @@ export async function GET(request: Request) {
           videoUrl: row.video_url ?? undefined,
           error: row.error_message ?? undefined,
           errorCode: row.error_code ?? undefined,
+          failureCategory: row.failure_category ?? undefined,
+          failureDetails: row.failure_details ?? undefined,
+          diagnosticTraceUrl: row.diagnostic_trace_url ?? undefined,
+          siteClassification: typeof row.site_classification === "string" ? row.site_classification : row.site_classification?.kind,
           createdAt: new Date(row.created_at).getTime(),
         });
       }

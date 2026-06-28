@@ -14,6 +14,11 @@ const eslintConfig = defineConfig([
     "next-env.d.ts",
     // Dev scratch files:
     "scratch/**",
+    "fix-*.js",
+    "lint-output.txt",
+    "lint-results-latest.txt",
+    "diff-output.txt",
+    "audit.log",
   ]),
 ]);
 

@@ -8,9 +8,14 @@ CREATE TABLE IF NOT EXISTS profiles (
   id UUID PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
   email TEXT NOT NULL,
   api_key TEXT UNIQUE DEFAULT uuid_generate_v4()::text,
-  subscription_tier TEXT NOT NULL DEFAULT 'free' CHECK (subscription_tier IN ('free', 'starter', 'pro')),
+  subscription_tier TEXT NOT NULL DEFAULT 'hobby' CHECK (subscription_tier IN ('free', 'starter', 'hobby', 'pro', 'studio')),
   subscription_expires_at TIMESTAMPTZ,
   whop_user_id TEXT,
+  stripe_customer_id TEXT,
+  stripe_subscription_id TEXT,
+  subscription_status TEXT,
+  current_period_start TIMESTAMPTZ,
+  current_period_end TIMESTAMPTZ,
   videos_used_this_period INT NOT NULL DEFAULT 0,
   videos_used_lifetime INT NOT NULL DEFAULT 0,
   period_started_at TIMESTAMPTZ DEFAULT now(),
@@ -22,7 +27,7 @@ CREATE TABLE IF NOT EXISTS profiles (
 CREATE TABLE IF NOT EXISTS jobs (
   id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
   user_id UUID NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
-  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'generating_script', 'executing_flow', 'rendering_video', 'applying_motion_blur', 'complete', 'error')),
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'generating_script', 'executing_flow', 'rendering_video', 'applying_motion_blur', 'complete', 'error', 'canceled')),
   progress INT NOT NULL DEFAULT 0,
   url TEXT NOT NULL,
   description TEXT NOT NULL,
@@ -41,9 +46,27 @@ CREATE TABLE IF NOT EXISTS jobs (
   -- run the pipeline after the API route returns.
   auth_payload JSONB,
   capture_tier TEXT,
+  reserved_credit_id UUID,
+  failure_category TEXT,
+  failure_details TEXT,
+  worker_heartbeat_at TIMESTAMPTZ,
+  diagnostic_trace_url TEXT,
+  plan_snapshot JSONB,
+  site_classification JSONB,
+  canceled_at TIMESTAMPTZ,
   completed_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ DEFAULT now(),
   updated_at TIMESTAMPTZ DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS usage_credit_reservations (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  user_id UUID NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+  tier TEXT NOT NULL CHECK (tier IN ('hobby', 'pro', 'studio')),
+  status TEXT NOT NULL DEFAULT 'reserved' CHECK (status IN ('reserved', 'consumed', 'released')),
+  created_at TIMESTAMPTZ DEFAULT now(),
+  consumed_at TIMESTAMPTZ,
+  released_at TIMESTAMPTZ
 );
 
 -- Idempotency: at most one job per (user, key) when key is set.

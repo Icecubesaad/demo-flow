@@ -8,7 +8,7 @@ import {
   ActionRecord,
   DemoStep
 } from "./types";
-import { injectSomOverlay, removeSomOverlay } from "./som-overlay";
+import { annotateScreenshotWithSom } from "./som-overlay";
 
 export interface ObservationContext {
   recentActions?: ActionRecord[];
@@ -251,25 +251,19 @@ export async function observeRuntimePage(
   const visibleText: string[] = (domMetrics?.visibleText as string[]) || [];
   const a11ySummary: A11yNode[] = (domMetrics?.a11ySummary as A11yNode[]) || [];
 
-  // 2. Capture visual screenshot with Set-of-Mark overlays if explicitly requested
+  // 2. Capture visual screenshot with Set-of-Mark overlays if explicitly requested.
+  // The overlay is composited onto the screenshot buffer, never injected into
+  // the recorded page, so debug labels cannot leak into the final video.
   let screenshotBuffer: Buffer | undefined;
   if (context?.includeScreenshot) {
     try {
-      if (interactiveElements.length > 0) {
-        await injectSomOverlay(page, interactiveElements);
-      }
-      
-      screenshotBuffer = await page.screenshot({
+      const rawScreenshot = await page.screenshot({
         type: "jpeg",
         quality: 60
       });
-      
-      if (interactiveElements.length > 0) {
-        await removeSomOverlay(page);
-      }
+      screenshotBuffer = await annotateScreenshotWithSom(rawScreenshot, interactiveElements);
     } catch (err) {
       console.warn("[Observation V2] Failed to take page screenshot:", err instanceof Error ? err.message : err);
-      try { await removeSomOverlay(page); } catch {} // fallback cleanup
     }
   }
   

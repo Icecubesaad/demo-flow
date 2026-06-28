@@ -26,6 +26,8 @@ export const DemoVideo: React.FC<DemoVideoProps> = ({
   windowTitle,
 }) => {
   const { width, height } = useVideoConfig();
+  const fps = 30;
+  const contentDurationFrames = Math.max(1, Math.ceil((eventLog.duration / 1000) * fps));
 
   // Original recording viewport — used for normalizing click coordinates
   const recordingViewport = eventLog.viewport;
@@ -150,8 +152,8 @@ export const DemoVideo: React.FC<DemoVideoProps> = ({
 
       {/* End Card — last 2 seconds */}
       <Sequence
-        from={eventLog.duration > 0 ? Math.max(1, eventLog.duration / 1000 * 30 - 60) : 1}
-        durationInFrames={60}
+        from={contentDurationFrames}
+        durationInFrames={fps * 2}
       >
         <EndCard url={eventLog.url} />
       </Sequence>

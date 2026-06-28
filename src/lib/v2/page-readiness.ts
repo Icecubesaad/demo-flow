@@ -14,7 +14,7 @@ export interface PageReadinessResult {
  * Blocks on visible loaders, ongoing route transitions, and AI streaming text.
  * Returns a structured result for diagnostics and event injection.
  */
-export async function waitForPageReadiness(page: Page, timeoutMs = 8000): Promise<PageReadinessResult> {
+export async function waitForPageReadiness(page: Page, timeoutMs = 4000): Promise<PageReadinessResult> {
   const start = Date.now();
   let sawLoader = false;
   let sawStreaming = false;
@@ -53,7 +53,7 @@ export async function waitForPageReadiness(page: Page, timeoutMs = 8000): Promis
     let previousTextLength = await page.evaluate(() => document.body?.innerText?.length || 0);
     let stableChecks = 0;
     while (Date.now() - start < timeoutMs) {
-      await page.waitForTimeout(300);
+      await page.waitForTimeout(200);
       const currentTextLength = await page.evaluate(() => document.body?.innerText?.length || 0);
       
       // If text increased, it might be streaming or rendering
@@ -63,8 +63,8 @@ export async function waitForPageReadiness(page: Page, timeoutMs = 8000): Promis
         sawStreaming = true;
       } else {
         stableChecks++;
-        // If it remained stable for 3 checks (~900ms), we consider it settled
-        if (stableChecks >= 3) {
+        // If it remained stable for 2 checks (~400ms), we consider it settled
+        if (stableChecks >= 2) {
            if (sawStreaming) reason = "Streaming text stabilized";
            break; 
         }
@@ -73,7 +73,7 @@ export async function waitForPageReadiness(page: Page, timeoutMs = 8000): Promis
   } catch {}
 
   // Final micro-settle for layout calculations
-  await page.waitForTimeout(150);
+  await page.waitForTimeout(75);
 
   const waitedMs = Date.now() - start;
   const timedOut = waitedMs >= timeoutMs;

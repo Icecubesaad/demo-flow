@@ -15,16 +15,12 @@ import { getProjectRoot } from "@/lib/project-root";
  * - Fixes the "pipeline runs in the request handler" bug: the API route
  *   inserts a row with status='pending' and returns immediately. The
  *   worker (started by Next.js instrumentation) picks it up.
- * - Single-instance correctness: claim is via an atomic
- *   `UPDATE ... WHERE status='pending'` which Postgres guarantees a single
- *   row update; concurrent workers cannot double-claim the same job.
+ * - Multi-instance correctness: claim prefers a Postgres RPC that uses
+ *   `FOR UPDATE SKIP LOCKED`, with the legacy guarded update as fallback
+ *   while older deployments roll the migration forward.
  * - Crash recovery: on boot, we sweep `executing_*` jobs whose `claimed_at`
  *   is older than STALE_AFTER_MS and mark them errored.
  *
- * Multi-instance scaling note: this works correctly for a single Node
- * process because we rely only on row-level write atomicity. For horizontal
- * scaling, replace the claim pass with a Postgres RPC using
- * `FOR UPDATE SKIP LOCKED` to avoid lost-update wakeups.
  */
 
 const POLL_INTERVAL_MS = 2_000;
@@ -47,6 +43,7 @@ interface JobRow {
   description: string;
   auth_payload: AuthOptions | null;
   capture_tier: string | null;
+  reserved_credit_id?: string | null;
 }
 
 async function fetchUserEmail(admin: ReturnType<typeof createAdminClient>, userId: string): Promise<string | null> {
@@ -103,6 +100,7 @@ function claimNextLocalJob(): JobRow | null {
       description: oldest.job.description,
       auth_payload: null,
       capture_tier: null,
+      reserved_credit_id: null,
     };
   } catch (err) {
     console.warn(`[Worker ${WORKER_ID}] Local job claim failed: ${err instanceof Error ? err.message : err}`);
@@ -120,6 +118,18 @@ function claimNextLocalJob(): JobRow | null {
  */
 async function claimNextJob(): Promise<JobRow | null> {
   const admin = createAdminClient();
+
+  const { data: rpcClaimed, error: rpcErr } = await admin
+    .rpc("claim_pending_job", { worker_id_arg: WORKER_ID })
+    .maybeSingle();
+
+  if (rpcClaimed && !rpcErr) {
+    return rpcClaimed as JobRow;
+  }
+
+  if (rpcErr && !/function .* does not exist|schema cache/i.test(rpcErr.message)) {
+    console.warn(`[Worker ${WORKER_ID}] RPC claim failed, falling back: ${rpcErr.message}`);
+  }
 
   const { data: pending, error: selErr } = await admin
     .from("jobs")
@@ -144,11 +154,12 @@ async function claimNextJob(): Promise<JobRow | null> {
       status: "generating_script",
       worker_id: WORKER_ID,
       claimed_at: new Date().toISOString(),
+      worker_heartbeat_at: new Date().toISOString(),
       progress: 1,
     })
     .eq("id", pending.id)
     .eq("status", "pending") // atomic guard: only one worker wins
-    .select("id, user_id, url, description, auth_payload, capture_tier")
+    .select("id, user_id, url, description, auth_payload, capture_tier, reserved_credit_id")
     .maybeSingle();
 
   if (updErr || !claimed) {
@@ -171,9 +182,11 @@ async function sweepStaleJobs(attempt = 0): Promise<void> {
       status: "error",
       error_message: "Job interrupted by server restart and exceeded recovery window.",
       error_code: "STALE_RESET",
+      failure_category: "temporary_infra",
+      failure_details: "The worker stopped updating its heartbeat before the job completed.",
     })
     .in("status", ["generating_script", "executing_flow", "rendering_video", "applying_motion_blur"])
-    .lt("claimed_at", cutoff)
+    .or(`worker_heartbeat_at.lt.${cutoff},and(worker_heartbeat_at.is.null,claimed_at.lt.${cutoff})`)
     .select("id, user_id");
 
   if (error) {
@@ -262,6 +275,7 @@ async function pollOnce(): Promise<void> {
         ip: undefined,
         auth: job.auth_payload ?? undefined,
         captureTier: job.capture_tier ?? undefined,
+        reservedCreditId: job.reserved_credit_id ?? undefined,
       });
     } catch (err) {
       // runJob handles its own errors, but defend against bugs in it.

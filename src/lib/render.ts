@@ -124,11 +124,11 @@ export async function renderCinematicVideo(
     },
   });
 
-  // Calculate duration from trimmed event log
+  // Calculate duration from trimmed event log. The Remotion composition adds
+  // the end card after the browser footage instead of covering the final state.
   const fps = 30;
-  const durationInFrames = Math.ceil(
-    (eventsForRender.duration / 1000) * fps
-  );
+  const contentDurationInFrames = Math.ceil((eventsForRender.duration / 1000) * fps);
+  const durationInFrames = contentDurationInFrames + fps * 2;
   composition.durationInFrames = Math.max(durationInFrames, 90); // At least 3 seconds
 
   // Quality gate

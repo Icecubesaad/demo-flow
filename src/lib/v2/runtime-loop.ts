@@ -12,6 +12,7 @@ import {
   RunDiagnosticStep,
   RuntimeObservation,
   VerificationResult,
+  SiteClassification,
 } from "./types";
 import { observeRuntimePage } from "./runtime-observation";
 import { decideNextAction } from "./decision-engine";
@@ -45,10 +46,12 @@ import { applySessionState, SavedSession } from "./auth-manager";
 import { getProjectRoot } from "@/lib/project-root";
 import { resolveViewport } from "@/lib/executor";
 import { AuthOptions } from "@/lib/executor";
+import { SiteContext } from "@/lib/site-analyzer";
+import { classifyRuntimeSite } from "./site-classifier";
 
 const VIDEOS_DIR = path.join(getProjectRoot(), "videos");
 
-// ─── V2 Execution Result ────────────────────────────────────────────
+// â”€â”€â”€ V2 Execution Result â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 export interface V2ExecutionResult {
   videoPath: string;
   eventsPath: string;
@@ -65,10 +68,11 @@ export interface V2ExecuteOptions {
   guardrails?: Partial<GuardrailConfig>;
   auth?: AuthOptions;
   captureTier?: string;
+  siteContext?: SiteContext;
   onProgress?: (step: number, message: string) => void;
 }
 
-// ─── Action Dispatcher ──────────────────────────────────────────────
+// â”€â”€â”€ Action Dispatcher â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 async function dispatchAction(
   page: Page,
   decision: RuntimeDecision,
@@ -102,7 +106,10 @@ async function dispatchAction(
         if (!decision.text)
           return { success: false, error: "No text for type action" };
         if (targetLocator) {
-          await targetLocator.first().fill(decision.text, { timeout: 5000 });
+          const loc = targetLocator.first();
+          await loc.focus({ timeout: 5000 }).catch(() => {});
+          await loc.clear({ timeout: 5000 }).catch(() => {});
+          await loc.pressSequentially(decision.text, { delay: 30 });
         } else {
           await page.keyboard.type(decision.text, { delay: 30 });
         }
@@ -113,7 +120,7 @@ async function dispatchAction(
         if (!decision.text)
           return { success: false, error: "No text for paste action" };
         if (targetLocator) {
-          // Prefer fill for input/textarea — most reliable
+          // Prefer fill for input/textarea â€” most reliable
           try {
             await targetLocator.first().fill(decision.text, { timeout: 5000 });
             return { success: true };
@@ -216,7 +223,7 @@ async function dispatchAction(
   }
 }
 
-// ─── Core V2 Runtime Loop ───────────────────────────────────────────
+// â”€â”€â”€ Core V2 Runtime Loop â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 export async function runV2Loop(
   jobId: string,
   url: string,
@@ -249,17 +256,20 @@ export async function runV2Loop(
     jobId,
     url,
     goal: plan.goal,
+    plan,
     startedAt: Date.now(),
     totalCostUsd: 0,
     steps: [],
   };
 
-  // Fix #13: Respect capture tier — use shared resolveViewport
+  // Fix #13: Respect capture tier â€” use shared resolveViewport
   const viewport = resolveViewport(options?.captureTier);
 
   let browser;
   let context: BrowserContext;
   let page: Page;
+  let recordingStartedAt = guardrailState.startTime;
+  const videoTimeMs = () => Math.max(0, Date.now() - recordingStartedAt);
 
   try {
     browser = await chromium.launch({ headless: true });
@@ -274,7 +284,7 @@ export async function runV2Loop(
       contextOpts.storageState = options.auth.storageState;
     }
 
-    // Browserbase mode — fail clearly
+    // Browserbase mode â€” fail clearly
     if (options?.auth?.mode === "browserbase") {
       diagnostic.failure = createClassifiedFailure(
         FailureReason.UNSUPPORTED_WORKFLOW,
@@ -294,6 +304,7 @@ export async function runV2Loop(
     }
 
     page = await context.newPage();
+    recordingStartedAt = Date.now();
 
     // Navigate to starting URL
     console.log(`[V2 Loop] Navigating to ${url}`);
@@ -304,20 +315,54 @@ export async function runV2Loop(
 
     events.push({
       type: "navigation",
-      timestampMs: Date.now() - guardrailState.startTime,
+      timestampMs: 0,
+      durationMs: Math.max(1500, videoTimeMs()),
       label: `Navigate to ${url}`,
     });
+
+    const providedSession = !!(
+      (options?.auth?.mode === "cookies" && options.auth.cookies?.length) ||
+      (options?.auth?.mode === "storageState" && options.auth.storageState) ||
+      (options?.auth && 'sessionId' in options.auth)
+    );
+
+    let siteClassification: SiteClassification | undefined;
+    if (options?.siteContext) {
+      siteClassification = await classifyRuntimeSite(page, options.siteContext);
+      diagnostic.siteClassification = siteClassification;
+      console.log(
+        `[V2 Loop] Site classification: ${siteClassification.kind} supported=${siteClassification.supported} reason="${siteClassification.reason}"`,
+      );
+
+      if (!siteClassification.supported && siteClassification.failureReason) {
+        diagnostic.failure = createClassifiedFailure(
+          siteClassification.failureReason,
+          siteClassification.reason,
+        );
+        demoUnsupportedEvent(events, videoTimeMs(), siteClassification.reason);
+        return buildResult(videoPath, eventsPath, tracePath, events, diagnostic);
+      }
+
+      if (
+        siteClassification.kind === "auth_required" &&
+        !providedSession &&
+        !url.toLowerCase().includes("/login") &&
+        !url.toLowerCase().includes("/signin")
+      ) {
+        diagnostic.failure = createClassifiedFailure(
+          FailureReason.AUTH_REQUIRED,
+          "This site appears to require authentication. Please connect a saved session before generating this dashboard demo.",
+        );
+        demoUnsupportedEvent(events, videoTimeMs(), "Authentication is required before DemoFlow can record this demo.");
+        return buildResult(videoPath, eventsPath, tracePath, events, diagnostic);
+      }
+    }
 
     // Step through narrative
     let currentStepIndex = 0;
     let demoComplete = false;
 
     // Pre-flight Auth check
-    const providedSession = !!(
-      (options?.auth?.mode === "cookies" && options.auth.cookies?.length) ||
-      (options?.auth?.mode === "storageState" && options.auth.storageState) ||
-      (options?.auth && 'sessionId' in options.auth)
-    );
     const currentUrl = page.url().toLowerCase();
     const isLoginRoute =
       currentUrl.includes("/login") ||
@@ -391,7 +436,7 @@ export async function runV2Loop(
         break;
       }
 
-      // 0.8 Wait for page to stabilize — Fix #8: structured result
+      // 0.8 Wait for page to stabilize â€” Fix #8: structured result
       const readiness = await waitForPageReadiness(page);
       console.log(
         `[V2 Loop] Page readiness: waited ${readiness.waitedMs}ms, loader=${readiness.sawLoader}, streaming=${readiness.sawStreaming}`,
@@ -401,7 +446,7 @@ export async function runV2Loop(
       if (readiness.sawStreaming) {
         events.push({
           type: "highlight",
-          timestampMs: Date.now() - guardrailState.startTime,
+          timestampMs: videoTimeMs(),
           durationMs: Math.min(readiness.waitedMs, 4000),
           label: "AI streaming / content generation detected",
           dwellReason: "Preserve meaningful generation moment",
@@ -413,14 +458,14 @@ export async function runV2Loop(
         plan.narrative[currentStepIndex] ||
         plan.narrative[plan.narrative.length - 1];
 
-      // 1. Observe (no screenshot by default — Fix #7)
+      // 1. Observe (no screenshot by default â€” Fix #7)
       const observation = await observeRuntimePage(page, {
         recentActions,
         activeDemoStep: activeDemoStep,
         includeScreenshot: true,
       });
 
-      // 2. Decide — Fix #4: full plan context
+      // 2. Decide â€” Fix #4: full plan context
       const stepStart = Date.now();
       options?.onProgress?.(
         guardrailState.stepCount,
@@ -450,7 +495,7 @@ export async function runV2Loop(
       guardrailState.totalCostUsd += estimatedCostUsd;
 
       console.log(
-        `[V2 Loop] Step ${guardrailState.stepCount}: ${decision.action} (conf=${decision.confidence.toFixed(2)}) — ${decision.reason}`,
+        `[V2 Loop] Step ${guardrailState.stepCount}: ${decision.action} (conf=${decision.confidence.toFixed(2)}) â€” ${decision.reason}`,
       );
 
       // Low confidence guard: re-observe or replan instead of blind action
@@ -477,78 +522,77 @@ export async function runV2Loop(
         continue;
       }
 
-      // ── Fix #1: Completion verification before accepting finish ──
+      // Completion verification before accepting finish. The narrative index can lag behind the real browser state.
       if (decision.action === "finish") {
+        const freshObs = await observeRuntimePage(page, {
+          recentActions,
+          activeDemoStep: activeDemoStep,
+          includeScreenshot: true,
+        });
+
+        const completion = await verifyDemoCompletion({
+          page,
+          plan,
+          observation: freshObs,
+          currentStepIndex,
+          completedStepIds,
+        });
+
+        console.log(
+          `[V2 Loop] Completion verification: success=${completion.success} confidence=${completion.confidence.toFixed(2)} reason="${completion.reason}"`,
+        );
+
+        if (completion.success) {
+          for (const step of plan.narrative) {
+            markStepCompleted(step.id);
+          }
+          demoComplete = true;
+          const finishTimestampMs = videoTimeMs();
+          events.push({
+            type: "finish",
+            timestampMs: finishTimestampMs,
+            durationMs: 2500,
+            label: completion.reason,
+          });
+          await page.waitForTimeout(2200);
+
+          const diagStep: RunDiagnosticStep = {
+            stepIndex: guardrailState.stepCount,
+            timestamp: Date.now(),
+            activeDemoStepId: activeDemoStep.id,
+            decision,
+            durationMs: Date.now() - stepStart,
+            tokensUsed,
+            estimatedCostUsd,
+          };
+          appendStepDiagnostic(diagnostic, diagStep);
+          break;
+        }
+
         if (currentStepIndex < plan.narrative.length - 1) {
           console.warn(
-            `[V2 Loop] Model decided to finish prematurely at step ${currentStepIndex + 1}/${plan.narrative.length}. Converting to replan.`,
+            `[V2 Loop] Finish requested before visible completion at step ${currentStepIndex + 1}/${plan.narrative.length}. Converting to replan.`,
           );
           decision.action = "replan";
-          decision.reason =
-            "System override: finish requested before completing all narrative steps.";
-        } else {
-          // Re-observe to get fresh evidence for completion check
-          const freshObs = await observeRuntimePage(page, {
-            recentActions,
-            activeDemoStep: activeDemoStep,
-            includeScreenshot: true,
-          });
-
-          const completion = await verifyDemoCompletion({
-            page,
-            plan,
-            observation: freshObs,
-            currentStepIndex,
-            completedStepIds,
-          });
-
-          console.log(
-            `[V2 Loop] Completion verification: success=${completion.success} confidence=${completion.confidence.toFixed(2)} reason="${completion.reason}"`,
+          decision.reason = `Finish not yet supported by page evidence: ${completion.reason}`;
+        } else if (completion.nextRecommendation === "replan") {
+          console.warn(
+            `[V2 Loop] Completion verification failed. Converting finish to replan.`,
           );
-
-          if (completion.success) {
-            markStepCompleted(activeDemoStep.id);
-            demoComplete = true;
-            events.push({
-              type: "finish",
-              timestampMs: Date.now() - guardrailState.startTime,
-              label: completion.reason,
-            });
-
-            const diagStep: RunDiagnosticStep = {
-              stepIndex: guardrailState.stepCount,
-              timestamp: Date.now(),
-              activeDemoStepId: activeDemoStep.id,
-              decision,
-              durationMs: Date.now() - stepStart,
-              tokensUsed,
-              estimatedCostUsd,
-            };
-            appendStepDiagnostic(diagnostic, diagStep);
-            break;
-          } else {
-            // Convert to recommendation
-            if (completion.nextRecommendation === "replan") {
-              console.warn(
-                `[V2 Loop] Completion verification failed. Converting finish to replan.`,
-              );
-              decision.action = "replan";
-              decision.reason = `Completion check failed: ${completion.reason}`;
-            } else if (completion.nextRecommendation === "fail") {
-              console.warn(
-                `[V2 Loop] Completion verification says fail: ${completion.reason}`,
-              );
-              diagnostic.failure = createClassifiedFailure(
-                FailureReason.MODEL_UNCERTAIN,
-                completion.reason,
-              );
-              break;
-            } else {
-              // "continue" — let the loop keep going
-              decision.action = "wait" as RuntimeDecision["action"];
-              decision.reason = `Completion evidence insufficient, continuing: ${completion.reason}`;
-            }
-          }
+          decision.action = "replan";
+          decision.reason = `Completion check failed: ${completion.reason}`;
+        } else if (completion.nextRecommendation === "fail") {
+          console.warn(
+            `[V2 Loop] Completion verification says fail: ${completion.reason}`,
+          );
+          diagnostic.failure = createClassifiedFailure(
+            FailureReason.MODEL_UNCERTAIN,
+            completion.reason,
+          );
+          break;
+        } else {
+          decision.action = "wait" as RuntimeDecision["action"];
+          decision.reason = `Completion evidence insufficient, continuing: ${completion.reason}`;
         }
       }
 
@@ -562,7 +606,7 @@ export async function runV2Loop(
         );
         events.push({
           type: "failure",
-          timestampMs: Date.now() - guardrailState.startTime,
+          timestampMs: videoTimeMs(),
           label: decision.reason,
         });
 
@@ -654,6 +698,8 @@ export async function runV2Loop(
       }
 
       let preActionTargetSnapshot: TargetVerificationSnapshot | undefined;
+      let actionStartedAtMs = videoTimeMs();
+      let actionFinishedAtMs = actionStartedAtMs;
 
       // Capture 'before' diagnostic screenshot for important actions
       const isImportantAction = ["click", "type", "paste", "clear", "selectOption", "pressKey"].includes(decision.action);
@@ -675,7 +721,9 @@ export async function runV2Loop(
           );
         }
 
+        actionStartedAtMs = videoTimeMs();
         const dispatchRes = await dispatchAction(page, decision, observation);
+        actionFinishedAtMs = videoTimeMs();
         actionResult = dispatchRes;
       }
 
@@ -689,7 +737,7 @@ export async function runV2Loop(
          }
       }
 
-      // Phase 5: Outcome Verification — Fix #2 + #3: pass activeDemoStep for stepProgress
+      // Phase 5: Outcome Verification â€” Fix #2 + #3: pass activeDemoStep for stepProgress
       let verification: VerificationResult = {
         success: actionResult.success,
         reason: actionResult.error || "Action succeeded",
@@ -716,7 +764,7 @@ export async function runV2Loop(
         }
       }
 
-      // Fix #10: Track scroll consecutiveness — only count dead-end/no-progress scrolls
+      // Fix #10: Track scroll consecutiveness â€” only count dead-end/no-progress scrolls
       if (decision.action === "scroll") {
         const sm = actionResult.scrollMetadata;
         if (sm && !sm.scrolled) {
@@ -788,7 +836,8 @@ export async function runV2Loop(
 
         events.push({
           type: eventType,
-          timestampMs: Date.now() - guardrailState.startTime,
+          timestampMs: actionStartedAtMs,
+          durationMs: Math.max(500, actionFinishedAtMs - actionStartedAtMs),
           label: decision.reason,
           target: targetMetadata,
           demoStepId: activeDemoStep.id,
@@ -808,7 +857,7 @@ export async function runV2Loop(
         ) {
           events.push({
             type: "highlight",
-            timestampMs: Date.now() - guardrailState.startTime + 500,
+            timestampMs: actionFinishedAtMs + 500,
             durationMs: 3000,
             label: `Dwell for: ${decision.expectedOutcome}`,
             target: targetMetadata,
@@ -902,8 +951,11 @@ export async function runV2Loop(
     } catch {}
 
     // Save events using rich recording metadata mapping to produce backward-compatible Remotion EventLogs
-    const finalDuration =
-      (diagnostic.finishedAt || Date.now()) - diagnostic.startedAt;
+    const lastEventEnd = events.reduce(
+      (latest, event) => Math.max(latest, event.timestampMs + (event.durationMs ?? 1000)),
+      0,
+    );
+    const finalDuration = Math.max(videoTimeMs(), lastEventEnd + 500);
     const finalEventLog = buildEventLog(events, finalDuration, url, viewport);
     fs.writeFileSync(eventsPath, JSON.stringify(finalEventLog, null, 2));
 
@@ -914,7 +966,7 @@ export async function runV2Loop(
   return buildResult(videoPath, eventsPath, tracePath, events, diagnostic);
 }
 
-// ─── Helpers ────────────────────────────────────────────────────────
+// â”€â”€â”€ Helpers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 function buildResult(
   videoPath: string,
@@ -936,6 +988,18 @@ function buildResult(
     failureReason: diagnostic.failure?.reason,
     failureMessage: diagnostic.failure?.message,
   };
+}
+
+function demoUnsupportedEvent(
+  events: DemoEvent[],
+  timestampMs: number,
+  label: string,
+): void {
+  events.push({
+    type: "failure",
+    timestampMs,
+    label,
+  });
 }
 
 function mapActionToEventType(action: string): DemoEvent["type"] {

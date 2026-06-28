@@ -19,11 +19,11 @@ interface ZoomTransformProps {
 }
 
 // Zoom config
-const CLICK_SCALE = 1.8;       // Zoom level for button clicks
-const FORM_SCALE = 2.5;        // Zoom level for form fields — only the field visible
+const CLICK_SCALE = 1.28;
+const FORM_SCALE = 1.48;
 const MIN_SCALE = 1.0;
-const ZOOM_OUT_MS = 1200;      // Ease out after action (slower for smoothness)
-const ZOOM_DWELL_MS = 1200;    // Hold zoom after click/type for 1.2s pause
+const ZOOM_OUT_MS = 650;
+const ZOOM_DWELL_MS = 450;
 
 export const ZoomTransform: React.FC<ZoomTransformProps> = ({
   events,
@@ -58,18 +58,20 @@ export const ZoomTransform: React.FC<ZoomTransformProps> = ({
     const bboxWidth = boundingBox.width;
     const bboxHeight = boundingBox.height;
 
-    // Zoom to fit the bounding box with 100px horizontal and 60px vertical margins
-    const fitWidthScale = (viewportWidth - 100) / bboxWidth;
-    const fitHeightScale = (viewportHeight - 60) / bboxHeight;
+    const fitWidthScale = (viewportWidth - 220) / bboxWidth;
+    const fitHeightScale = (viewportHeight - 160) / bboxHeight;
     let targetScale = Math.min(fitWidthScale, fitHeightScale);
 
-    // Clamp: min 1.0 (always zoom in if possible, but allow fitting big forms), max FORM_SCALE (2.5) for typing, CLICK_SCALE (1.8) for others
+    // Clamp zoom so UI context remains visible.
     const maxAllowedScale = isType ? FORM_SCALE : CLICK_SCALE;
     targetScale = Math.max(1.0, Math.min(maxAllowedScale, targetScale));
+    if (bboxWidth > viewportWidth * 0.38 || bboxHeight > viewportHeight * 0.18) {
+      targetScale = Math.min(targetScale, isType ? 1.22 : 1.12);
+    }
     return targetScale;
   };
 
-  // ── Page transition zoom (click that caused navigation) ──
+  // Page transition zoom for clicks that caused navigation.
   const clickEvents = events.filter(e => e.type === "click" || e.type === "type" || e.type === "highlight");
   const lastEvent = clickEvents.length > 0
     ? clickEvents.slice().reverse().find(e => e.timestamp <= currentMs)
@@ -100,12 +102,11 @@ export const ZoomTransform: React.FC<ZoomTransformProps> = ({
   }
 
   if (cursor.approaching && !(lastEvent?.causedNavigation && currentMs - lastEvent.timestamp < 1200)) {
-    // ── Cursor is moving toward a target ──
+    // Cursor is moving toward a target.
     const targetScale = getTargetZoom(cursor.isTypeTarget, cursor.targetBoundingBox);
 
     if (cursor.movedFromCloseTarget) {
-      // Moving from a nearby target (e.g. email → password field)
-      // → Stay zoomed, LINEARLY pan the zoom center from previous target to next target
+      // Moving from a nearby target: keep zoom and pan between targets.
       // Also interpolate scale if the two targets have different zoom levels
       const clickEvents = events.filter(e => e.type === "click" || e.type === "type" || e.type === "highlight");
       // Find the last event before the current approaching target
@@ -142,7 +143,7 @@ export const ZoomTransform: React.FC<ZoomTransformProps> = ({
       zoomCenterY = cursor.targetY;
     }
   } else if (cursor.visible) {
-    // ── Cursor is stationary at a target (just clicked, typing, or highlighting) ──
+    // Cursor is stationary at a target.
     const clickEvents = events.filter(e => e.type === "click" || e.type === "type" || e.type === "highlight");
 
     for (let i = clickEvents.length - 1; i >= 0; i--) {
@@ -158,13 +159,13 @@ export const ZoomTransform: React.FC<ZoomTransformProps> = ({
         const dwellMs = evt.type === "highlight" && evt.duration ? evt.duration : ZOOM_DWELL_MS;
 
         if (evt.type === "type" && evt.typingDuration) {
-          // ── Typing event: stay zoomed during entire typing duration ──
-          const typingStartMs = evt.timestamp + 350; // Typing starts ~350ms after focus click settles
+          // Typing event: stay zoomed during the actual typing duration.
+          const typingStartMs = evt.timestamp + 180;
           const typingEnd = typingStartMs + evt.typingDuration;
-          const dwellEnd = typingEnd + ZOOM_DWELL_MS; // 1.2s pause after typing
+          const dwellEnd = typingEnd + ZOOM_DWELL_MS;
 
           if (currentMs < dwellEnd) {
-            // Still typing or in post-typing dwell — stay zoomed
+            // Still typing or in post-typing dwell.
             scale = targetScale;
             if (evt.boundingBox) {
               zoomCenterX = mapX(evt.boundingBox.x) + mapX(evt.boundingBox.width) / 2;
@@ -174,9 +175,9 @@ export const ZoomTransform: React.FC<ZoomTransformProps> = ({
               zoomCenterY = mapY(evt.y);
             }
           } else {
-            // Dwell done — zoom out only if next target isn't close
+            // Dwell done; zoom out only if the next target is not close.
             if (cursor.nextTargetIsClose) {
-              // Next field is nearby — stay zoomed, don't zoom out
+              // Next field is nearby; stay zoomed.
               scale = targetScale;
               if (evt.boundingBox) {
                 zoomCenterX = mapX(evt.boundingBox.x) + mapX(evt.boundingBox.width) / 2;
@@ -204,7 +205,7 @@ export const ZoomTransform: React.FC<ZoomTransformProps> = ({
             }
           }
         } else {
-          // ── Click or highlight event: dwell then zoom out ──
+          // Click or highlight event: dwell then zoom out.
           const dwellEnd = evt.timestamp + dwellMs;
 
           if (currentMs < dwellEnd) {
@@ -217,9 +218,9 @@ export const ZoomTransform: React.FC<ZoomTransformProps> = ({
               zoomCenterY = mapY(evt.y);
             }
           } else {
-            // Dwell done — zoom out only if next target isn't close
+            // Dwell done; zoom out only if the next target is not close.
             if (cursor.nextTargetIsClose) {
-              // Next field is nearby — stay zoomed, don't zoom out
+              // Next field is nearby; stay zoomed.
               scale = targetScale;
               if (evt.boundingBox) {
                 zoomCenterX = mapX(evt.boundingBox.x) + mapX(evt.boundingBox.width) / 2;
@@ -252,7 +253,7 @@ export const ZoomTransform: React.FC<ZoomTransformProps> = ({
     }
   }
 
-  // ── Zoom-hold during streaming / waitFor activity segments ──
+  // Zoom-hold during streaming / waitFor activity segments.
   const currentActivity = activitySegments?.find(
     (s) => currentMs >= s.startMs && currentMs <= s.endMs
   );
@@ -294,7 +295,7 @@ export const ZoomTransform: React.FC<ZoomTransformProps> = ({
 
   scale = Math.max(MIN_SCALE, Math.min(FORM_SCALE, scale));
 
-  // ── Zoom motion blur (lightweight) ────────────────────────────
+  // Zoom motion blur (lightweight).
   // Estimate blur from approach/dwell progress without extra computation.
   // Blur is strongest at the START of zoom transitions (fast movement).
   let motionBlur = 0;

@@ -147,6 +147,7 @@ export async function POST(request: Request) {
         idempotencyKey,
         authPayload: (auth as object | undefined) ?? null,
         captureTier: validatedCaptureTier,
+        reservedCreditId: usage.reservedCreditId ?? null,
       });
     } catch (err) {
       releaseSlot(jobId);
@@ -180,4 +181,3 @@ export async function POST(request: Request) {
     );
   }
 }
-

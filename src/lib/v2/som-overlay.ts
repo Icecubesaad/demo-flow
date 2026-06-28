@@ -1,3 +1,4 @@
+import sharp from "sharp";
 import { Page } from "playwright";
 import { InteractiveNode } from "./types";
 
@@ -71,5 +72,60 @@ export async function removeSomOverlay(page: Page): Promise<void> {
   await page.evaluate(() => {
     const container = document.getElementById("demoflow-som-overlay-container");
     if (container) container.remove();
-  });
+  }).catch(() => {});
+}
+
+function escapeXml(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+/**
+ * Draw Set-of-Mark boxes onto a screenshot buffer instead of mutating the
+ * recorded page. This keeps model-targeting labels out of the customer video.
+ */
+export async function annotateScreenshotWithSom(
+  screenshotBuffer: Buffer,
+  elements: InteractiveNode[],
+): Promise<Buffer> {
+  if (elements.length === 0) return screenshotBuffer;
+
+  const image = sharp(screenshotBuffer);
+  const metadata = await image.metadata();
+  const width = metadata.width ?? 0;
+  const height = metadata.height ?? 0;
+  if (width <= 0 || height <= 0) return screenshotBuffer;
+
+  const svgParts = [
+    `<svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" xmlns="http://www.w3.org/2000/svg">`,
+  ];
+
+  for (const element of elements) {
+    const box = element.boundingBox;
+    if (box.width <= 0 || box.height <= 0) continue;
+
+    const x = Math.max(0, Math.min(width - 1, box.x));
+    const y = Math.max(0, Math.min(height - 1, box.y));
+    const w = Math.max(1, Math.min(width - x, box.width));
+    const h = Math.max(1, Math.min(height - y, box.height));
+    const shortId = escapeXml(element.id.replace("v2-node-", ""));
+    const labelY = Math.max(0, y - 22);
+    const labelWidth = Math.max(28, shortId.length * 10 + 12);
+
+    svgParts.push(
+      `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="rgba(255,0,255,0.10)" stroke="#FF00FF" stroke-width="2"/>`,
+      `<rect x="${x}" y="${labelY}" width="${labelWidth}" height="20" rx="4" fill="#FF00FF"/>`,
+      `<text x="${x + 6}" y="${labelY + 15}" font-size="14" font-family="monospace" font-weight="700" fill="#FFFFFF">${shortId}</text>`,
+    );
+  }
+
+  svgParts.push("</svg>");
+
+  return image
+    .composite([{ input: Buffer.from(svgParts.join("")), top: 0, left: 0 }])
+    .jpeg({ quality: 60 })
+    .toBuffer();
 }

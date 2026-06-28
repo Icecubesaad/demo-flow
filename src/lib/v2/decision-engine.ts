@@ -40,7 +40,8 @@ Rules:
 12. If confidence is below 0.4, prefer "wait" or "replan" over a risky action.
 13. Keep reasons concise (one sentence).
 14. Do NOT return "finish" unless you can see visible evidence that the success criteria are met on the current page.
-15. If a cookie banner, pop-up, or unexpected modal is visibly blocking your goal, use the "click" action to organically close or dismiss it before proceeding.
+44. If a cookie banner, pop-up, or unexpected modal is visibly blocking your goal, use the "click" action to organically close or dismiss it before proceeding.
+45. CRITICAL LOOP BREAKER: If your "Recent Actions" show you repeating the exact same action (like "pressKey" multiple times in a row) with no effect, YOU ARE IN A LOOP. You MUST 'replan' or try a completely different approach. Do NOT repeat the same failing action.
 
 Return ONLY a JSON object matching this schema:
 {
@@ -211,8 +212,8 @@ Decide the next micro-action.`;
     const decision: RuntimeDecision = {
       action: validated.data.action,
       target: validated.data.targetId ? { id: validated.data.targetId } : undefined,
-      text: validated.data.text,
-      key: validated.data.key,
+      text: validated.data.text ?? undefined,
+      key: validated.data.key ?? undefined,
       reason: validated.data.reason,
       expectedOutcome: validated.data.expectedOutcome,
       confidence: validated.data.confidence,

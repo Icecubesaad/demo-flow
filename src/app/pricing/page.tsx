@@ -9,9 +9,9 @@ export const metadata = {
 };
 
 const plans = [
-  { name: "Hobby",  price: "$0",  period: "forever", videos: "3 lifetime",  videoLength: "Up to 90s", quality: "1080p HD", watermark: "Subtle DemoFlow", emailDelivery: true,  apiAccess: false, priorityQueue: false, support: "Community", cta: "Sign up free", href: "/signup",            featured: false, blurb: "Three free renders. Forever." },
-  { name: "Pro",    price: "$19", period: "/mo",     videos: "10 / month",  videoLength: "Up to 90s", quality: "Up to 4K", watermark: "None",            emailDelivery: true,  apiAccess: false, priorityQueue: true,  support: "Email + chat", cta: "Get Pro",         href: "/signup?plan=pro",    featured: true,  blurb: "For founders shipping launch trailers." },
-  { name: "Studio", price: "$49", period: "/mo",     videos: "50 / month",  videoLength: "Up to 90s", quality: "Up to 4K", watermark: "Custom branding", emailDelivery: true,  apiAccess: true,  priorityQueue: true,  support: "Dedicated",    cta: "Get Studio",      href: "/signup?plan=studio", featured: false, blurb: "Teams producing launch reels at scale." },
+  { name: "Hobby",  price: "$0",  period: "forever", videos: "3 successful videos lifetime",  videoLength: "Up to 90s", quality: "1080p HD", watermark: "Subtle DemoFlow", emailDelivery: true,  apiAccess: false, priorityQueue: false, support: "Community", cta: "Sign up free", href: "/signup",            featured: false, blurb: "Three successful renders. Forever." },
+  { name: "Pro",    price: "$19", period: "/mo",     videos: "10 successful videos / month",  videoLength: "Up to 90s", quality: "Up to 4K", watermark: "None",            emailDelivery: true,  apiAccess: false, priorityQueue: true,  support: "Email + chat", cta: "Get Pro",         href: "/api/checkout?plan=pro",    featured: true,  blurb: "For founders shipping launch trailers." },
+  { name: "Studio", price: "$49", period: "/mo",     videos: "50 successful videos / month",  videoLength: "Up to 90s", quality: "Up to 4K", watermark: "Custom branding", emailDelivery: true,  apiAccess: true,  priorityQueue: true,  support: "Dedicated",    cta: "Get Studio",      href: "/api/checkout?plan=studio", featured: false, blurb: "Teams producing launch reels at scale." },
 ];
 
 const rows = [
@@ -93,6 +93,7 @@ export default function PricingPage() {
             <FAQRow q="Can I switch plans later?" a="Yes — upgrade or downgrade any time. Changes are prorated automatically and reflected on your next invoice." />
             <FAQRow q="What payment methods do you accept?" a="All major credit cards via Stripe. ACH and invoicing are available on Studio plans on request." />
             <FAQRow q="Do videos roll over?" a="Unused videos do not roll over. Quotas reset at the start of each billing period." />
+            <FAQRow q="What sites are supported?" a="DemoFlow is a curated beta for standard websites, docs, ecommerce browsing, and SaaS dashboards. CAPTCHA, bot-protected sites, canvas apps, and complex iframe apps fail clearly instead of consuming a successful-video credit." />
             <FAQRow q="Do you offer refunds?" a="We don&apos;t offer refunds for partial billing periods, but you can cancel anytime and keep access through the period." />
           </dl>
         </div>

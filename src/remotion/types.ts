@@ -95,7 +95,8 @@ export type JobStatus =
   | "rendering_video"
   | "applying_motion_blur"
   | "complete"
-  | "error";
+  | "error"
+  | "canceled";
 
 export interface Job {
   id: string;
@@ -106,6 +107,10 @@ export interface Job {
   videoUrl?: string;
   error?: string;
   errorCode?: string;
+  failureCategory?: string;
+  failureDetails?: string;
+  diagnosticTraceUrl?: string;
+  siteClassification?: string;
   createdAt: number;
   userId?: string;
 }

@@ -6,12 +6,13 @@ import DashboardNavbar from "@/components/dashboard-navbar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { AlertTriangle, ArrowLeft, Lock, Sparkles, Wand2, Monitor, Globe, ArrowRight } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Lock, Sparkles, Wand2, Monitor, Globe, ArrowRight, ShieldCheck } from "lucide-react";
 
 interface Usage {
   tier: string;
   quota: number;
   used: number;
+  reserved?: number;
   remaining: number;
 }
 
@@ -101,8 +102,8 @@ export default function NewVideoPage() {
             Describe it. <span style={{ color: "var(--primary)" }}>We direct it.</span>
           </h1>
           <p className="mt-3 text-body-lg text-[var(--charcoal)] max-w-xl">
-            Paste a URL and describe the flow in plain English. We&apos;ll script the navigation, render in
-            cinematic 4K, and email you the MP4.
+            Paste a URL and describe the flow in plain English. DemoFlow observes the page, records a bounded
+            browser run, renders the cinematic video, and fails clearly when a site is outside the beta envelope.
           </p>
         </div>
 
@@ -122,7 +123,7 @@ export default function NewVideoPage() {
           <div className="rounded-3xl bg-[var(--surface-card)] border border-[var(--hairline)] p-7 lg:p-9 space-y-7">
             <Field
               label="Website URL"
-              hint="Any publicly accessible URL — marketing pages, SaaS dashboards, e-commerce."
+              hint="Best for marketing pages, docs, ecommerce browsing, and standard SaaS dashboards."
               icon={<Globe className="w-4 h-4" />}
             >
               <Input
@@ -133,6 +134,18 @@ export default function NewVideoPage() {
                 className="h-12 font-mono"
               />
             </Field>
+
+            <div className="rounded-2xl bg-[var(--surface-bone)] border border-[var(--hairline)] p-5 flex gap-3">
+              <ShieldCheck className="w-5 h-5 shrink-0 mt-0.5 text-[var(--success)]" />
+              <div>
+                <div className="text-body-sm-strong text-[var(--ink)]">Curated beta support</div>
+                <p className="mt-1 text-caption-md text-[var(--charcoal)]">
+                  Works best on normal HTML websites and dashboards. CAPTCHA, aggressive bot protection,
+                  canvas-native editors, and complex iframe workflows fail with a clear reason and do not consume
+                  a successful-video credit.
+                </p>
+              </div>
+            </div>
 
             <Field
               label="Describe the flow"
@@ -210,8 +223,8 @@ export default function NewVideoPage() {
                       className="w-full h-11 rounded-full px-5 bg-[var(--surface-card)] border border-[var(--hairline)] text-body-sm focus:outline-none focus:border-[var(--hairline-strong)]"
                     >
                       <option value="none">No auth — public pages only</option>
-                      <option value="cookies">Inject cookies array</option>
-                      <option value="storageState">Inject Playwright storageState</option>
+                      <option value="cookies">Use cookies array</option>
+                      <option value="storageState">Use Playwright storageState</option>
                     </select>
                   </div>
                   {authMode === "cookies" && (
@@ -221,7 +234,7 @@ export default function NewVideoPage() {
                     <Textarea placeholder='{"cookies":[...],"origins":[...]}' value={storageStateJson} onChange={(e) => setStorageStateJson(e.target.value)} disabled={loading} rows={6} className="resize-none font-mono text-code-sm" />
                   )}
                   <p className="text-caption-md text-[var(--charcoal)] flex items-center gap-1.5">
-                    <Lock className="w-3 h-3" /> Encrypted at rest, used once, never logged.
+                    <Lock className="w-3 h-3" /> Preferred beta path: capture a logged-in browser session, then paste its storageState here. Secrets are validated, redacted from traces, and scoped to the job.
                   </p>
                 </div>
               )}
@@ -285,9 +298,10 @@ export default function NewVideoPage() {
               <div className="text-caption-md font-mono uppercase tracking-[0.1em] text-[var(--charcoal)] mb-3">What happens next</div>
               <ol className="space-y-3">
                 {[
-                  "AI scripts your flow into a Playwright recipe",
-                  "Headless Chromium captures the timeline",
-                  "Remotion renders + applies motion blur",
+                  "V2 plans a short narrative from your goal",
+                  "A bounded browser agent observes, acts, verifies, and records",
+                  "Unsupported sites fail clearly without consuming a successful credit",
+                  "Remotion renders + applies cinematic polish",
                   "MP4 emailed to you in 2–5 minutes",
                 ].map((s, i) => (
                   <li key={s} className="flex gap-3 text-body-sm">

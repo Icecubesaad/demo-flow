@@ -4,13 +4,11 @@ import fs from "fs";
 import { EventLog, ClickEvent, ActivitySegment } from "@/remotion/types";
 
 /**
- * Dead-time trimmer v3 — speed-ramp edition.
+ * Dead-time trimmer v4.
  *
- * Uses the activity segments recorded during the recording pass to know
- * exactly when visible things happen. Instead of cutting gaps completely,
- * gaps are kept but speed-ramped 4× for cinematic pacing.
- *
- * Each activity segment has adaptive buffers based on action type.
+ * Uses activity segments to keep only intentional demo beats. Long gaps are
+ * removed so retries, page repeats, and agent thinking do not show up in the
+ * customer-facing video.
  */
 
 interface Segment {
@@ -19,21 +17,25 @@ interface Segment {
   type: "keep" | "gap";
 }
 
-const MIN_GAP_TO_TRIM = 1.5;   // only speed-ramp gaps longer than this (seconds)
-const GAP_SPEED_FACTOR = 4;      // gaps play at 4× speed
-const MIN_SEGMENT_DURATION = 2.0; // minimum keep segment duration in seconds
+const MIN_GAP_TO_TRIM = 0.35;
+const GAP_SPEED_FACTOR = 4;
+const MIN_SEGMENT_DURATION = 0.9; // minimum keep segment duration in seconds
 
 function bufferAfter(label: string): number {
-  if (label.startsWith("page-loaded") || label.startsWith("navigate")) return 1.5;
+  if (label.startsWith("page-loaded") || label.startsWith("navigate")) return 0.4;
   if (label.startsWith("waitFor")) return 1.0;
-  if (label.startsWith("type")) return 0.6;
-  if (label.startsWith("click")) return 0.3;
-  return 0.5;
+  if (label.startsWith("type")) return 0.45;
+  if (label.startsWith("click")) return 0.45;
+  if (label.startsWith("scroll")) return 1.2;
+  if (label.startsWith("finish")) return 2.2;
+  return 0.6;
 }
 
 function bufferBefore(label: string): number {
-  if (label.startsWith("type")) return 0.4;
-  return 0.2;
+  if (label.startsWith("type")) return 0.75;
+  if (label.startsWith("click")) return 0.55;
+  if (label.startsWith("scroll")) return 0.35;
+  return 0.25;
 }
 
 /**
@@ -62,7 +64,7 @@ function computeSegments(activitySegments: ActivitySegment[], totalDurationMs: n
   for (let i = 1; i < windows.length; i++) {
     const last = merged[merged.length - 1];
     if (windows[i].start <= last.end) {
-      // Overlapping — extend
+      // Overlapping window: extend the current keep segment.
       last.end = Math.max(last.end, windows[i].end);
     } else {
       merged.push({ ...windows[i] });
@@ -82,21 +84,23 @@ function computeSegments(activitySegments: ActivitySegment[], totalDurationMs: n
     const last = mergedWithGaps[mergedWithGaps.length - 1];
     const gap = filtered[i].start - last.end;
     if (gap < MIN_GAP_TO_TRIM) {
-      // Small gap — extend previous segment
+      // Small gap: extend previous segment.
       last.end = filtered[i].end;
     } else {
       mergedWithGaps.push({ ...filtered[i] });
     }
   }
 
-  // Build final ordered list: keep segments + gap segments
+  // Build final ordered list. Long gaps are dropped so repeated page states
+  // from agent thinking/recovery do not appear in the customer demo.
   const finalSegments: Segment[] = [];
   for (let i = 0; i < mergedWithGaps.length; i++) {
-    finalSegments.push(mergedWithGaps[i]);
-    if (i < mergedWithGaps.length - 1) {
-      const gapStart = mergedWithGaps[i].end;
-      const gapEnd = mergedWithGaps[i + 1].start;
-      finalSegments.push({ start: gapStart, end: gapEnd, type: "gap" });
+    const current = { ...mergedWithGaps[i] };
+    const last = finalSegments[finalSegments.length - 1];
+    if (last && current.start - last.end < MIN_GAP_TO_TRIM) {
+      last.end = current.end;
+    } else {
+      finalSegments.push(current);
     }
   }
 
@@ -134,7 +138,7 @@ function remapTimestamps(events: ClickEvent[], segments: Segment[]): ClickEvent[
       }
     }
 
-    // Event falls between segments or before/after all segments — snap to nearest boundary
+    // Event falls between segments or outside all segments: snap to nearest boundary.
     for (let i = 0; i < segmentOffsets.length; i++) {
       const so = segmentOffsets[i];
       if (originalTimeSec < so.originalStart) {
@@ -142,7 +146,7 @@ function remapTimestamps(events: ClickEvent[], segments: Segment[]): ClickEvent[
       }
     }
 
-    // Event is after all segments — snap to end
+    // Event is after all segments: snap to end.
     const lastOffset = segmentOffsets[segmentOffsets.length - 1];
     const lastSegDuration = lastOffset.type === "gap"
       ? (lastOffset.originalEnd - lastOffset.originalStart) / GAP_SPEED_FACTOR
@@ -241,7 +245,14 @@ async function extractSegments(
     ffmpeg()
       .input(concatListPath)
       .inputOptions(["-f", "concat", "-safe", "0"])
-      .outputOptions(["-c", "copy"])
+      .outputOptions([
+        "-c:v", "libx264",
+        "-preset", "fast",
+        "-crf", "18",
+        "-pix_fmt", "yuv420p",
+        "-movflags", "+faststart",
+        "-an",
+      ])
       .output(outputPath)
       .on("end", () => resolve())
       .on("error", (err) => reject(new Error(`FFmpeg concat error: ${err.message}`)))
@@ -265,6 +276,7 @@ export async function trimDeadTime(
   eventLog: EventLog
 ): Promise<{ trimmedVideoPath: string; trimmedEventLog: EventLog }> {
   const inputPath = path.join(jobDir, "recording.mp4");
+  const outputPath = path.join(jobDir, "recording-trimmed.mp4");
 
   if (!fs.existsSync(inputPath)) {
     throw new Error(`[Trim] recording.mp4 not found at: ${inputPath}`);
@@ -305,9 +317,24 @@ export async function trimDeadTime(
     events: remappedEvents,
     duration: Math.round(trimmedDurationSec * 1000),
     activitySegments: remappedActivitySegments,
-    trimSegments,
+    // The video is physically trimmed below, so Remotion should play it
+    // linearly instead of re-sequencing the original capture.
+    trimSegments: undefined,
   };
 
   console.log(`[Trim] Trimming analysis completed. Trimmed duration: ${trimmedEventLog.duration}ms (original: ${durationMs}ms)`);
-  return { trimmedVideoPath: inputPath, trimmedEventLog };
+  try {
+    await extractSegments(inputPath, outputPath, segments);
+    console.log(`[Trim] Wrote physical trimmed video: ${outputPath}`);
+    return { trimmedVideoPath: outputPath, trimmedEventLog };
+  } catch (err) {
+    console.warn("[Trim] Physical trim failed; falling back to original recording with segment metadata:", err);
+    return {
+      trimmedVideoPath: inputPath,
+      trimmedEventLog: {
+        ...trimmedEventLog,
+        trimSegments,
+      },
+    };
+  }
 }

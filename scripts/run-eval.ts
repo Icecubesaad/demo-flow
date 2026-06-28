@@ -1,4 +1,4 @@
-import { EVAL_SCENARIOS, EvalScenario } from "../src/lib/v2/eval-suite";
+import { EVAL_SCENARIOS, REALWORLD_SCENARIOS, SMOKE_SCENARIOS, EvalScenario } from "../src/lib/v2/eval-suite";
 import { createDemoPlan } from "../src/lib/v2/demo-planner";
 import { runV2Loop } from "../src/lib/v2/runtime-loop";
 import { FailureReason } from "../src/lib/v2/types";
@@ -73,9 +73,45 @@ async function runScenario(scenario: EvalScenario): Promise<ScenarioResult> {
 async function main() {
   console.log("Starting DemoFlow V2 Evaluation Harness...");
   const results: ScenarioResult[] = [];
+  const args = new Map<string, string | boolean>();
+  for (let i = 2; i < process.argv.length; i++) {
+    const arg = process.argv[i];
+    if (arg.startsWith("--")) {
+      const key = arg.slice(2);
+      const next = process.argv[i + 1];
+      if (next && !next.startsWith("--")) {
+        args.set(key, next);
+        i++;
+      } else {
+        args.set(key, true);
+      }
+    }
+  }
+
+  const suite = String(args.get("suite") || "smoke");
+  const scenarioId = args.get("id") ? String(args.get("id")) : null;
+  const json = args.has("json");
+  const failOnFailures = args.has("fail-on-failures");
+  const jsonPath = args.get("json-path") ? String(args.get("json-path")) : null;
+
+  let scenarios: EvalScenario[];
+  if (suite === "curated" || suite === "realworld") {
+    scenarios = REALWORLD_SCENARIOS;
+  } else if (suite === "default") {
+    scenarios = EVAL_SCENARIOS;
+  } else {
+    scenarios = SMOKE_SCENARIOS;
+  }
+
+  if (scenarioId) {
+    scenarios = scenarios.filter((scenario) => scenario.id === scenarioId);
+    if (scenarios.length === 0) {
+      throw new Error(`No eval scenario found for id "${scenarioId}"`);
+    }
+  }
 
   // Run all scenarios sequentially
-  for (const scenario of EVAL_SCENARIOS) {
+  for (const scenario of scenarios) {
     const res = await runScenario(scenario);
     results.push(res);
   }
@@ -141,6 +177,31 @@ async function main() {
   console.log(`Avg Steps per Run:      ${(totalSteps / results.length).toFixed(1)}`);
   console.log(`Avg Duration per Run:   ${(totalDuration / results.length / 1000).toFixed(1)}s`);
   console.log("========================================================================");
+
+  if (json || jsonPath) {
+    const payload = {
+      suite,
+      scenarioId,
+      successRate,
+      successCount,
+      total: results.length,
+      totalCost,
+      totalSteps,
+      totalDuration,
+      results,
+    };
+    const output = JSON.stringify(payload, null, 2);
+    if (jsonPath) {
+      fs.mkdirSync(path.dirname(path.resolve(jsonPath)), { recursive: true });
+      fs.writeFileSync(jsonPath, output);
+    } else {
+      console.log(output);
+    }
+  }
+
+  if (failOnFailures && successCount < results.length) {
+    process.exitCode = 1;
+  }
 }
 
 main().catch((err) => {

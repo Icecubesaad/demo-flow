@@ -1,0 +1,25 @@
+name: Launch Check
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+jobs:
+  launch-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20.9"
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm run build
+      - run: npm run eval-v2 -- --suite smoke --json --json-path artifacts/eval-smoke.json --fail-on-failures
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
